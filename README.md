@@ -2,7 +2,9 @@
 
 **2025CSET202 · Engineering Reports and Research Publishing**
 
-A topic-by-topic, offline-first study companion. Learn through short slides, complete topic MCQ battles, clear four module boss battles, review mistakes and attempt a 40-question / 40-mark final mock.
+[Syllabus Quest](https://syllabus-quest-two.vercel.app/) turns 41 research and publishing topics into short lessons and practice rounds. Study one topic at a time, take on four module challenges, then try a 40-question mock exam. Review missed answers with explanations and use the progress dashboard to decide what to revisit. Progress stays in your browser and you can export a backup.
+
+[Open the study app](https://syllabus-quest-two.vercel.app/) · [Browse the course map](#course-map) · [Run locally](#run-locally) · [Privacy and backups](#privacy) · [Contribute](CONTRIBUTING.md)
 
 ## Course map
 
@@ -14,7 +16,7 @@ A topic-by-topic, offline-first study companion. Learn through short slides, com
 | IV | Publication Ethics | 31 | 10 |
 | **Total** | | **135** | **41** |
 
-The current question bank contains 171 questions: 75 from the uploaded notes' practice material and 96 AI-generated practice questions. Generated questions are not official or confirmed examination questions. No previous-year paper frequency is fabricated.
+The current question bank contains 171 questions, including 75 from the uploaded notes' practice material and 96 AI-generated practice questions. Generated questions are not official or confirmed examination questions. No previous-year paper frequency is fabricated.
 
 ## Features
 
