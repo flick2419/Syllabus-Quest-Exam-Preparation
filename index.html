@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10172b">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta property="og:title" content="Syllabus Quest · 2025CSET202">
-  <meta property="og:description" content="A topic-by-topic study companion with slide lessons, MCQ battles and a 40-mark mock exam.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta property="og:title" content="Syllabus Quest · 2025CSET202">
+<meta property="og:description" content="A topic-by-topic study companion with slide lessons, MCQ battles and a 40-mark mock exam.">
   <meta name="description" content="Syllabus Quest — a topic-by-topic study companion for 2025CSET202 Engineering Reports and Research Publishing.">
   <title>Syllabus Quest · 2025CSET202</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
   <div class="app-shell">
@@ -69,7 +69,299 @@
     </main>
   </div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
-  <script src="/assets/data.js"></script>
   <script src="/assets/app.js"></script>
+  <script>
+/* Syllabus Quest — offline-first study app for 2025CSET202 */
+(() => {
+  'use strict';
+  const DATA = window.SQ_DATA;
+  const STORAGE_KEY = 'syllabus-quest-v1';
+  const $ = (sel, root=document) => root.querySelector(sel);
+  const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
+  const escapeHTML = (value='') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const shuffle = arr => { const a=[...arr]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+  const fmtDate = value => new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  const fmtDuration = sec => { sec=Math.max(0,Math.floor(sec||0)); const m=Math.floor(sec/60),s=sec%60; return m ? `${m}m ${s}s` : `${s}s`; };
+  const blankState = () => ({version:1,lessons:{},lessonPositions:{},attempts:[],best:{},activeBattle:null,xp:0,papers:[],paperQuestions:[],theme:'light'});
+  function loadState(){
+    try{ const raw=localStorage.getItem(STORAGE_KEY); if(!raw) return blankState(); const parsed=JSON.parse(raw); return {...blankState(),...parsed,lessons:parsed.lessons||{},lessonPositions:parsed.lessonPositions||{},attempts:parsed.attempts||[],best:parsed.best||{},papers:parsed.papers||[],paperQuestions:parsed.paperQuestions||[]}; }
+    catch(e){ console.warn('Could not load saved progress',e); return blankState(); }
+  }
+  let state=loadState();
+  let practiceForm={module:'all',topic:'all',difficulty:'all',type:'all',count:'20',query:''};
+  let paperFormOpen=false;
+  let paperRecordForm={paperId:'',prompt:'',topicId:''};
+  const modules=DATA.modules;
+  const allTopics=modules.flatMap(m=>m.topics);
+  const questions=DATA.questions;
+  const byTopic=id=>allTopics.find(t=>t.id===id);
+  const byModule=id=>modules.find(m=>m.id===id);
+  const qById=id=>questions.find(q=>q.id===id);
+  const moduleTopicLabel=id=>{const t=byTopic(id);return t?`Module ${t.moduleRoman} · ${t.title}`:'Course practice';};
+  function save(){ try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){toast('Could not save: device storage may be full.','error');} }
+  function toast(message,type=''){ const root=$('#toast-root'); const el=document.createElement('div'); el.className=`toast ${type}`; el.textContent=message; root.appendChild(el); setTimeout(()=>el.remove(),2800); }
+  function route(){ const raw=location.hash.replace(/^#/,'')||'/dashboard'; const [path,query='']=raw.split('?'); return {path,query:new URLSearchParams(query),parts:path.split('/').filter(Boolean)}; }
+  function go(path){ location.hash=path.startsWith('/')?path:`/${path}`; closeSidebar(); }
+  function openSidebar(){ $('#sidebar').classList.add('open'); $('#mobile-scrim').classList.add('show'); }
+  function closeSidebar(){ $('#sidebar').classList.remove('open'); $('#mobile-scrim').classList.remove('show'); }
+  function iconText(name){return ({learn:'▱',battle:'⚔',review:'◎',time:'◷',chart:'▥',file:'▧',star:'✦',play:'▶',book:'▤'})[name]||'✦';}
+  function btn(label,action,cls=''){return `<button class="btn ${cls}" data-action="${action}">${label}</button>`;}
+  function progressBar(pct,green=false){return `<div class="progress-track"><div class="progress-fill ${green?'green':''}" style="width:${Math.max(0,Math.min(100,pct))}%"></div></div>`;}
+  function moduleProgress(m){const done=m.topics.filter(t=>state.lessons[t.id]?.completed).length;return {done,total:m.topics.length,pct:Math.round(done/m.topics.length*100)};}
+  function overallProgress(){const done=allTopics.filter(t=>state.lessons[t.id]?.completed).length;return {done,total:allTopics.length,pct:Math.round(done/allTopics.length*100)};}
+  function getAnsweredStats(){let attempted=0,correct=0,total=0;state.attempts.forEach(a=>{total+=a.total; a.answers.forEach(x=>{if(x.selected?.length){attempted++;if(x.correct)correct++;}});});return {attempted,correct,total,accuracy:attempted?Math.round(correct/attempted*100):null};}
+  function bestScore(kind,scope){const key=`${kind}:${scope||'all'}`;return state.best[key]||null;}
+  function setBest(attempt){const scope=attempt.kind==='topic'?attempt.topicId:attempt.kind==='boss'?attempt.moduleId:attempt.kind==='mock'?'final':attempt.kind==='practice'?'practice':attempt.kind;const key=`${attempt.kind}:${scope||'all'}`;const prev=state.best[key];if(!prev||attempt.percentage>prev.percentage)state.best[key]={percentage:attempt.percentage,score:attempt.score,total:attempt.total,attemptId:attempt.id};}
+  function latestMistakes(){const latest=new Map();state.attempts.forEach(a=>a.answers.forEach(x=>{if(x.selected?.length)latest.set(x.questionId,{...x,attemptId:a.id,when:a.completedAt});}));return questions.filter(q=>latest.get(q.id)?.correct===false).map(q=>({question:q,answer:latest.get(q.id)}));}
+  function achievementList(){const acc=getAnsweredStats();const cleared=modules.filter(m=>{const p=moduleProgress(m);const b=bestScore('boss',m.id);return p.done===p.total&&b&&b.percentage>=70;}).length;return [
+    {name:'First Steps',desc:'Complete your first topic lesson',earned:overallProgress().done>0,icon:'✦'},
+    {name:'First Battle',desc:'Submit your first battle',earned:state.attempts.length>0,icon:'⚔'},
+    {name:'Sharp Mind',desc:'Reach 80% answer accuracy',earned:acc.accuracy!==null&&acc.accuracy>=80,icon:'◎'},
+    {name:'Module Cleared',desc:'Clear a module after its boss battle',earned:cleared>0,icon:'◆'},
+    {name:'Final Quest',desc:'Complete the 40-mark mock exam',earned:state.attempts.some(a=>a.kind==='mock'),icon:'🏁'}
+  ];}
+  function pageHead(eyebrow,title,desc='',actions=''){return `<div class="page-header"><div><div class="eyebrow">${eyebrow}</div><h1 class="page-title">${title}</h1>${desc?`<p class="page-description">${desc}</p>`:''}</div>${actions?`<div class="page-header-actions">${actions}</div>`:''}</div>`;}
+  function emptyState(icon,title,desc,action=''){return `<div class="card empty-state"><div class="empty-icon">${icon}</div><h3>${title}</h3><p>${desc}</p>${action}</div>`;}
+  function updateSidebar(active){
+    $('#sidebar-modules').innerHTML=modules.map(m=>`<div class="nav-module ${active===`/module/${m.id}`?'active':''}" data-route="/module/${m.id}"><span class="module-mini">${m.roman}</span><span>${m.title}</span></div>`).join('');
+    $$('.nav-item[data-route]').forEach(el=>el.classList.toggle('active',el.dataset.route===active || (active.startsWith('/module/')&&el.dataset.route==='/campaign')));
+    $$('.nav-module').forEach(el=>el.classList.toggle('active',el.dataset.route===active));
+  }
+  function setTopbar(name,crumb='Overview'){
+    $('#breadcrumbs').innerHTML=`<span>2025CSET202</span><i>/</i><strong>${escapeHTML(crumb)}</strong>`;
+  }
+  function render(){
+    const r=route(); const p=r.parts; let content=''; let active='/dashboard'; let crumb='Overview';
+    if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
+    else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
+    else if(p[0]==='module'){active=`/module/${p[1]}`;const m=byModule(p[1]);crumb=m?`Module ${m.roman}`:'Module';content=m?renderModule(m):emptyState('◇','Module not found','Choose a module from the campaign map.',btn('Open campaign','go-campaign'));}
+    else if(p[0]==='lesson'){active=`/module/${(byTopic(p[1])||{}).moduleId||'m1'}`;const t=byTopic(p[1]);crumb=t?.title||'Lesson';content=t?renderLesson(t):emptyState('▤','Topic not found','Choose a topic from a module.',btn('Open campaign','go-campaign'));}
+    else if(p[0]==='battle'){active='/practice';crumb='Battle in progress';content=renderBattle();}
+    else if(p[0]==='result'){active='/history';crumb='Battle results';content=renderResult(p[1]);}
+    else if(p[0]==='practice'){active='/practice';crumb='Practice Arena';content=renderPractice();}
+    else if(p[0]==='mock'){active='/mock';crumb='Final Mock Exam';content=renderMock();}
+    else if(p[0]==='history'){active='/history';crumb='Battle History';content=renderHistory();}
+    else if(p[0]==='mistakes'){active='/mistakes';crumb='Mistake Review';content=renderMistakes();}
+    else if(p[0]==='analytics'){active='/analytics';crumb='Progress & Analytics';content=renderAnalytics();}
+    else if(p[0]==='papers'){active='/papers';crumb='Question Paper Analysis';content=renderPapers();}
+    else if(p[0]==='settings'){active='/settings';crumb='Settings & backup';content=renderSettings();}
+    else {active='/dashboard';crumb='Overview';content=renderDashboard();}
+    updateSidebar(active);setTopbar(crumb);$('#app-content').innerHTML=content;document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';syncTimer();
+  }
+
+  function renderDashboard(){
+    const prog=overallProgress(),stats=getAnsweredStats(),mistakes=latestMistakes();
+    const continueTopic=allTopics.find(t=>!state.lessons[t.id]?.completed)||allTopics[0];
+    const recent=[...state.attempts].slice(-4).reverse();
+    const continueCard=state.activeBattle?`<div class="continue-card card"><div class="continue-icon">⚔</div><div class="continue-copy"><div class="eyebrow">PICK UP WHERE YOU LEFT OFF</div><h3>${escapeHTML(state.activeBattle.label)}</h3><p>${state.activeBattle.questionIds.length} questions · ${Object.keys(state.activeBattle.answers||{}).filter(k=>(state.activeBattle.answers[k]||[]).length).length} answered</p></div>${btn('Continue battle','continue-battle','small')}</div>`:`<div class="continue-card card"><div class="continue-icon">▤</div><div class="continue-copy"><div class="eyebrow">CONTINUE LEARNING</div><h3>${escapeHTML(continueTopic.title)}</h3><p>Module ${continueTopic.moduleRoman} · Topic ${continueTopic.number} · ${state.lessons[continueTopic.id]?.completed?'Replay lesson':'Not completed yet'}</p></div><button class="btn small" data-action="open-topic" data-topic="${continueTopic.id}">${state.lessons[continueTopic.id]?.completed?'Replay':'Continue'} <span>→</span></button></div>`;
+    const modCards=modules.map(m=>{const p=moduleProgress(m);return `<div class="card module-card"><div class="module-card-top"><div class="module-symbol">${m.roman}</div><span class="pill ${p.done===p.total?'green':p.done?'primary':''}">${p.done===p.total?'Completed':p.done?'In progress':'Not started'}</span></div><h3>${escapeHTML(m.title)}</h3><p>${escapeHTML(m.description)}</p><div class="module-meta"><span>${p.done}/${p.total} topics</span><span>${m.hours} experiential hrs</span></div>${progressBar(p.pct,p.pct===100)}<div class="module-card-foot"><span class="tiny muted">${p.pct}% complete</span><button class="btn ghost small" data-action="open-module" data-module="${m.id}">Open module →</button></div></div>`;}).join('');
+    return `${`<section class="hero"><div><div class="hero-kicker">2025CSET202 · YOUR STUDY CAMPAIGN</div><h1>Your 40/40 journey<br>starts here.</h1><p>Learn one topic at a time, test what you know in a battle, and clear all four modules before the final 40-mark quest.</p><div class="hero-actions"><button class="btn" data-action="go-campaign">Start Syllabus Quest <span>→</span></button><button class="btn secondary" data-action="go-practice">Practice MCQs</button></div></div><div class="hero-progress"><div class="hero-ring" style="--pct:${prog.pct}%"><div class="hero-ring-inner"><strong>${prog.pct}%</strong><small>SYLLABUS CLEARED</small></div></div><div class="hero-progress-label">${prog.done} of ${prog.total} topics completed</div></div></section>`}
+      <div class="grid grid-4" style="margin-top:17px"><div class="card stat-card"><div class="stat-top"><span class="stat-label">Topics completed</span><span class="stat-icon">▤</span></div><div class="stat-value">${prog.done}<span class="muted" style="font-size:14px">/${prog.total}</span></div><div class="stat-detail">Across all four modules</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">Questions attempted</span><span class="stat-icon">⚡</span></div><div class="stat-value">${stats.attempted}</div><div class="stat-detail">${stats.correct} correct answers</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">Answer accuracy</span><span class="stat-icon">◎</span></div><div class="stat-value">${stats.accuracy===null?'—':stats.accuracy+'%'}</div><div class="stat-detail">Based on submitted answers</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">XP earned</span><span class="stat-icon">✦</span></div><div class="stat-value">${state.xp}</div><div class="stat-detail">Lessons and battles completed</div></div></div>
+      <div class="dashboard-lower"><div>${continueCard}<div class="module-section"><div class="section-head-row"><div><h2 class="section-heading">Your campaign map</h2><p class="section-sub">Four modules. One topic at a time.</p></div><button class="btn ghost small" data-action="go-campaign">View all →</button></div><div class="grid grid-2">${modCards}</div></div></div><div><div class="section-head-row"><div><h2 class="section-heading">Quick actions</h2><p class="section-sub">Jump straight into your next task.</p></div></div><div class="quick-links"><button class="quick-link" data-action="go-practice"><span>⚡</span>Practice Arena</button><button class="quick-link" data-action="go-mock"><span>▤</span>40-mark mock</button><button class="quick-link" data-action="go-mistakes"><span>◎</span>Review mistakes <b>${mistakes.length||''}</b></button><button class="quick-link" data-action="go-analytics"><span>▥</span>My progress</button></div><div class="card card-pad" style="margin-top:15px"><div class="section-head-row"><div><h3 class="section-heading">Recent battles</h3><p class="section-sub">Your latest submitted attempts</p></div><button class="btn ghost small" data-action="go-history">All →</button></div>${recent.length?`<div class="activity-list">${recent.map(a=>`<div class="activity-item"><div class="activity-dot">⚔</div><div style="flex:1;min-width:0"><strong>${escapeHTML(a.label)}</strong><small>${fmtDate(a.completedAt)}</small></div><span class="pill ${a.percentage>=70?'green':'amber'}">${a.score}/${a.total}</span></div>`).join('')}</div>`:`<div class="tiny muted" style="padding:12px 0">No battles submitted yet. Your first score will appear here.</div>`}</div></div></div>
+      <div class="module-section card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Achievements</h2><p class="section-sub">Earned only when you actually complete the milestone.</p></div><span class="pill">${achievementList().filter(a=>a.earned).length}/${achievementList().length} unlocked</span></div>${achievementList().map(a=>`<span class="achievement ${a.earned?'earned':''}" title="${escapeHTML(a.desc)}">${a.earned?'✦':'◇'} ${escapeHTML(a.name)}</span>`).join('')}</div>
+      <div class="notice" style="margin-top:16px"><strong>Practice bank:</strong> ${questions.length} questions currently available — ${DATA.counts.sourceQuestions} extracted from your two uploaded note files and ${DATA.counts.aiQuestions} AI-generated practice questions. Generated questions are not previous-year questions.</div>`;
+  }
+
+  function renderCampaign(){
+    const prog=overallProgress();
+    return `${pageHead('THE FOUR-CHAPTER CAMPAIGN','Syllabus Quest','Follow the suggested order, but enter or replay any module whenever you want. No module is locked.')}
+      <div class="card card-pad" style="margin-bottom:17px"><div class="section-head-row"><div><h2 class="section-heading">Campaign progress</h2><p class="section-sub">${prog.done} of ${prog.total} topic lessons completed</p></div><strong style="font-family:var(--display);font-size:24px">${prog.pct}%</strong></div>${progressBar(prog.pct,true)}</div>
+      <div class="grid grid-2">${modules.map(m=>{const p=moduleProgress(m),best=bestScore('boss',m.id);return `<div class="card module-card"><div class="module-card-top"><div class="module-symbol">${m.roman}</div><span class="pill ${p.done===p.total?'green':p.done?'primary':''}">${p.done===p.total?'All lessons done':p.done?'In progress':'Ready when you are'}</span></div><h3>Module ${m.roman}: ${escapeHTML(m.title)}</h3><p>${escapeHTML(m.description)}</p><div class="module-meta"><span>${p.done}/${p.total} topics complete</span><span>${m.hours} hrs</span></div>${progressBar(p.pct,p.pct===100)}<div class="module-card-foot"><span class="tiny muted">${best?`Boss best: ${best.percentage}%`:'Boss battle available'}</span><button class="btn small" data-action="open-module" data-module="${m.id}">Enter module →</button></div></div>`;}).join('')}</div>
+      <div class="notice" style="margin-top:17px">Suggested workflow: <strong>Learn a topic → complete its Topic Battle → continue to the next topic → take the Module Boss Battle → replay weak areas → Final 40-mark Mock.</strong></div>`;
+  }
+
+  function renderModule(m){
+    const p=moduleProgress(m),best=bestScore('boss',m.id),isCleared=p.done===p.total&&best&&best.percentage>=70;
+    return `${pageHead(`MODULE ${m.roman} · ${m.hours} EXPERIENTIAL HOURS`,m.title,m.description,`<button class="btn" data-action="boss-battle" data-module="${m.id}">⚔ ${best?'Replay':'Start'} Boss Battle</button>`)}
+      <div class="grid grid-3" style="margin-bottom:16px"><div class="card stat-card"><div class="stat-label">Lesson progress</div><div class="stat-value">${p.done}/${p.total}</div><div class="stat-detail">Topics completed</div>${progressBar(p.pct)}</div><div class="card stat-card"><div class="stat-label">Module boss battle</div><div class="stat-value">${best?best.percentage+'%':'—'}</div><div class="stat-detail">${best?`Best score ${best.score}/${best.total}`:'Not attempted yet'}</div></div><div class="card stat-card"><div class="stat-label">Module status</div><div class="stat-value" style="font-size:20px">${isCleared?'Cleared':p.pct===100?'Ready for boss':'In progress'}</div><div class="stat-detail">${isCleared?'Boss score at least 70%':'Complete lessons and battle to clear'}</div></div></div>
+      <div class="grid module-layout" style="align-items:start"><div class="card"><div class="card-pad" style="padding-bottom:9px"><div class="section-head-row" style="margin:0"><div><h2 class="section-heading">Topic pathway</h2><p class="section-sub">Every topic has a slide lesson and a matching MCQ battle.</p></div><span class="pill primary">${m.topics.length} topics</span></div></div>${m.topics.map(t=>{const done=!!state.lessons[t.id]?.completed;const qs=questions.filter(q=>q.topicId===t.id).length;return `<div class="topic-row"><div class="topic-num ${done?'done':''}">${done?'✓':String(t.number).padStart(2,'0')}</div><div class="topic-info"><strong>${escapeHTML(t.title)}</strong><small>${qs} questions · ${t.slides.length} lesson slides · ${done?'Lesson completed':'Lesson not completed'}</small></div><div class="topic-actions"><button class="btn secondary small" data-action="open-topic" data-topic="${t.id}">${done?'Replay':'Learn'}</button><button class="btn ghost small" data-action="topic-battle" data-topic="${t.id}">Battle</button></div></div>`;}).join('')}</div>
+      <div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Quick revision notes</h2><p class="section-sub">Condensed companion notes from your Revision Short Notes file.</p></div></div><div class="quick-revision slide-content">${m.shortRevisionHtml}</div></div></div>
+      <div class="notice" style="margin-top:16px">Replay is unlimited. Replaying lessons and battles never deletes your best scores or previous attempts.</div>`;
+  }
+
+  function renderLesson(t){
+    const m=byModule(t.moduleId),slides=t.slides;let idx=Number(state.lessonPositions[t.id]||0);idx=Math.max(0,Math.min(slides.length-1,idx));const s=slides[idx];const pct=Math.round((idx+1)/slides.length*100);const completed=!!state.lessons[t.id]?.completed;
+    const nav=slides.map((x,i)=>`<div class="slide-nav-item ${i===idx?'active':''}" data-action="lesson-goto" data-topic="${t.id}" data-slide="${i}"><span>${i+1}</span><span>${escapeHTML(x.title)}</span></div>`).join('');
+    const final=idx===slides.length-1;
+    return `<div class="lesson-shell">${pageHead(`MODULE ${m.roman} · TOPIC ${t.number}`,t.title,`Learn the concept in short slides, then test yourself in a topic-specific battle. ${completed?'This lesson is already marked complete — replay freely.':''}`,`<button class="btn secondary" data-action="open-module" data-module="${m.id}">← Module overview</button>`)}
+      <div class="lesson-topline"><span class="pill primary">${escapeHTML(m.title)}</span><div class="lesson-progress"><div class="lesson-progress-label"><span>Slide ${idx+1} of ${slides.length}</span><span>${pct}%</span></div>${progressBar(pct)}</div><span class="pill ${completed?'green':'amber'}">${completed?'Lesson completed':'In progress'}</span></div>
+      <div class="lesson-grid"><article class="card slide-card"><div class="slide-overline">${s.kind==='revision'?'QUICK REVISION':s.kind==='battle'?'READY FOR THE BATTLE':'LEARNING SLIDE'} · ${String(idx+1).padStart(2,'0')}</div><h2 class="slide-title">${escapeHTML(s.title)}</h2><div class="slide-content">${s.html}</div>
+        <div class="lesson-controls"><button class="btn secondary" data-action="lesson-prev" data-topic="${t.id}" ${idx===0?'disabled':''}>← Previous</button><div class="right">${final?`<button class="btn secondary" data-action="mark-lesson" data-topic="${t.id}">${completed?'✓ Completed':'Mark lesson complete'}</button><button class="btn" data-action="topic-battle" data-topic="${t.id}">Start Topic Battle ⚔</button>`:`<button class="btn" data-action="lesson-next" data-topic="${t.id}">Next slide →</button>`}</div></div>
+      </article><aside class="card slide-nav"><h4>LESSON CONTENTS</h4>${nav}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><div class="tiny muted" style="line-height:1.7">Source: Comprehensive Detailed Notes and Revision Short Notes. Content is organized from the uploaded course material.</div><button class="btn secondary small" style="width:100%;margin-top:10px" data-action="topic-battle" data-topic="${t.id}">Replay topic battle</button></div></aside></div></div>`;
+  }
+
+  function getBattleQuestions(b){return (b.questionIds||[]).map(id=>qById(id)).filter(Boolean);}
+  function renderBattle(){
+    const b=state.activeBattle;if(!b)return `${pageHead('PRACTICE MODE','No active battle','Start a topic battle, module boss battle or custom practice session.')}${emptyState('⚔','No battle in progress','Choose a topic or start a practice set. Your submitted scores will be saved in Battle History.',btn('Open Practice Arena','go-practice'))}`;
+    const qs=getBattleQuestions(b);if(!qs.length)return emptyState('⚔','Question set unavailable','The active question set could not be restored.',btn('Open Practice Arena','go-practice'));
+    const idx=Math.max(0,Math.min(qs.length-1,b.current||0));const q=qs[idx];const selected=b.answers?.[q.id]||[];const answered=Object.values(b.answers||{}).filter(a=>a?.length).length;const flags=b.flags||[];
+    const options=q.options.map((o,i)=>`<button class="option ${selected.includes(i)?'selected':''}" data-action="select-option" data-index="${i}" data-question="${q.id}"><span class="option-letter">${String.fromCharCode(65+i)}</span><span>${escapeHTML(o)}</span>${selected.includes(i)?'<span style="margin-left:auto;color:var(--primary);font-weight:800">✓</span>':''}</button>`).join('');
+    const map=qs.map((x,i)=>`<button class="map-number ${i===idx?'current':''} ${(b.answers?.[x.id]||[]).length?'answered':''} ${flags.includes(x.id)?'flagged':''}" data-action="battle-goto" data-index="${i}" title="Question ${i+1}">${i+1}</button>`).join('');
+    const remaining=qs.length-answered;
+    return `<div class="battle-header"><div><div class="eyebrow">${b.kind==='topic'?'TOPIC BATTLE':b.kind==='boss'?'MODULE BOSS BATTLE':b.kind==='mock'?'FINAL EXAMINATION':b.kind==='mistakes'?'MISTAKE RETRY':'PRACTICE ARENA'} · AI-GENERATED / NOTES PRACTICE</div><h1 class="page-title" style="font-size:23px">${escapeHTML(b.label)}</h1><p class="page-description">${answered}/${qs.length} answered · ${flags.length} flagged for review · Answers stay hidden until submission.</p></div><span class="pill primary">${qs.length} questions</span>${b.timeLimitSeconds?`<span class="pill amber" id="battle-timer" data-timer="${b.timeLimitSeconds}">Time remaining</span>`:`<span class="pill">Untimed</span>`}</div>
+      <div class="battle-layout"><section class="card question-card"><div class="question-meta"><span class="question-number">QUESTION ${idx+1} / ${qs.length}</span><span class="pill">${q.type==='multiple'?'Select all that apply':q.type==='truefalse'?'True / False':q.type==='not-except'?'NOT / EXCEPT':q.type==='scenario'?'Scenario':q.type==='statement'?'Statement':q.type==='assertion-reason'?'Assertion & Reason':q.type==='match'?'Match the following':q.type==='sequence'?'Sequence / Order':q.type==='fill-blank'?'Fill in the blank':'Single answer'}</span><span class="pill ${q.difficulty==='Advanced'?'red':q.difficulty==='Foundation'?'green':'amber'}">${escapeHTML(q.difficulty)}</span><span class="pill ${q.sourceKind==='ai'?'primary':'green'}">${q.sourceKind==='ai'?'AI practice':'From notes'}</span></div><h2 class="question-prompt">${escapeHTML(q.prompt)}</h2><p class="tiny muted" style="margin:-7px 0 13px">${q.type==='multiple'?'Choose every correct option. Exact-match scoring is used.':'Choose one answer.'}</p><div class="option-list">${options}</div><div class="question-footer"><button class="btn ghost small" data-action="toggle-flag" data-question="${q.id}">${flags.includes(q.id)?'⚑ Remove flag':'⚐ Flag for review'}</button><div style="display:flex;gap:7px"><button class="btn secondary small" data-action="battle-prev" ${idx===0?'disabled':''}>← Prev</button><button class="btn small" data-action="battle-next" ${idx===qs.length-1?'disabled':''}>Next →</button></div></div></section>
+      <aside class="card question-side"><div class="question-side-head"><h3>Answer sheet</h3><span class="answer-count">${answered}/${qs.length}</span></div><div class="progress-track" style="margin-top:10px"><div class="progress-fill green" style="width:${answered/qs.length*100}%"></div></div><div class="question-map">${map}</div><div class="map-legend"><span><i class="legend-dot answered"></i>Answered</span><span><i class="legend-dot flagged"></i>Flagged</span><span><i class="legend-dot"></i>Unanswered</span></div><div class="battle-side-actions"><button class="btn secondary" data-action="battle-review">Review unanswered (${remaining})</button><button class="btn" data-action="submit-battle">Submit battle</button></div><p class="tiny muted" style="line-height:1.7;margin:12px 0 0">You can move between questions and change answers until you submit.</p></aside></div>`;
+  }
+
+  function renderResult(id){
+    const a=state.attempts.find(x=>x.id===id);if(!a)return emptyState('▤','Result not found','This attempt may have been removed from local storage.',btn('Open Battle History','go-history'));
+    const answered=a.answers.filter(x=>x.selected?.length).length,wrong=a.answers.filter(x=>x.selected?.length&&!x.correct).length,unanswered=a.total-answered;
+    const reviews=a.answers.map((x,i)=>{const q=qById(x.questionId);if(!q)return '';const your=x.selected?.length?x.selected.map(n=>q.options[n]).join('; '):'Not answered';const correct=q.correct.map(n=>q.options[n]).join('; ');return `<div class="review-question"><div class="question-meta"><span class="pill ${x.correct?'green':x.selected?.length?'red':'amber'}">${x.correct?'Correct':x.selected?.length?'Incorrect':'Unanswered'}</span><span class="pill">Q${i+1}</span><span class="pill">${escapeHTML(moduleTopicLabel(q.topicId))}</span></div><h4>${escapeHTML(q.prompt)}</h4><p class="review-line"><strong>Your answer:</strong> ${escapeHTML(your)}</p><p class="review-line"><strong>Correct answer:</strong> ${escapeHTML(correct)}</p><div class="explanation"><strong>Explanation:</strong> ${escapeHTML(q.explanation)}<br><span class="muted">Source: ${escapeHTML(q.source||'AI-generated practice')}</span></div></div>`;}).join('');
+    return `${pageHead('BATTLE COMPLETE','Your results are in',`${escapeHTML(a.label)} · ${fmtDate(a.completedAt)}`,`<button class="btn secondary" data-action="go-history">Battle history</button>`)}
+      <div class="result-hero"><div><div class="eyebrow" style="color:#b9b7ff">FINAL SCORE</div><div class="result-score">${a.score}<span style="font-size:19px;color:#c6c9e6">/${a.total}</span></div><p>${a.percentage>=80?'Excellent work. Keep this level consistent.':a.percentage>=60?'Good progress. Review the explanations and strengthen weak areas.':'Use the review below to rebuild the concepts, then replay the battle.'}</p></div><div style="display:flex;gap:9px;flex-wrap:wrap"><div class="result-stat"><strong>${a.percentage}%</strong><small>Accuracy</small></div><div class="result-stat"><strong>${fmtDuration(a.durationSeconds)}</strong><small>Time taken</small></div></div></div>
+      <div class="grid grid-4" style="margin-top:14px"><div class="card stat-card"><div class="stat-label">Answered</div><div class="stat-value">${answered}</div></div><div class="card stat-card"><div class="stat-label">Correct</div><div class="stat-value" style="color:var(--green)">${a.score}</div></div><div class="card stat-card"><div class="stat-label">Incorrect</div><div class="stat-value" style="color:var(--red)">${wrong}</div></div><div class="card stat-card"><div class="stat-label">Unanswered</div><div class="stat-value">${unanswered}</div></div></div>
+      <div class="section-head-row" style="margin-top:25px"><div><h2 class="section-heading">Answer-by-answer review</h2><p class="section-sub">Correct answers and explanations are shown only after submission.</p></div><span class="pill primary">${a.total} reviewed</span></div><div>${reviews}</div>
+      <div class="page-header-actions" style="margin-top:18px"><button class="btn" data-action="replay-attempt" data-attempt="${a.id}">↻ Replay this battle</button>${wrong?`<button class="btn secondary" data-action="retry-wrong" data-attempt="${a.id}">Retry ${wrong} incorrect</button>`:''}<button class="btn secondary" data-action="go-practice">Practice more</button></div>`;
+  }
+
+  function renderPractice(){
+    const filtered=filterQuestions(practiceForm);const moduleOptions=modules.map(m=>`<option value="${m.id}" ${practiceForm.module===m.id?'selected':''}>Module ${m.roman} · ${escapeHTML(m.title)}</option>`).join('');
+    const topicOptions=allTopics.filter(t=>practiceForm.module==='all'||t.moduleId===practiceForm.module).map(t=>`<option value="${t.id}" ${practiceForm.topic===t.id?'selected':''}>${escapeHTML(t.title)}</option>`).join('');
+    const typeLabels={single:'Single answer',multiple:'Select all',truefalse:'True / False',scenario:'Scenario',statement:'Statement', 'not-except':'NOT / EXCEPT','assertion-reason':'Assertion & Reason',match:'Match the following',sequence:'Sequence / Order','fill-blank':'Fill in the blank'};
+    const list=filtered.slice(0,12).map(q=>`<div class="topic-row"><div class="topic-num">${q.sourceKind==='ai'?'AI':'N'}</div><div class="topic-info"><strong>${escapeHTML(q.prompt)}</strong><small>${escapeHTML(moduleTopicLabel(q.topicId))} · ${q.difficulty} · ${typeLabels[q.type]||q.type}</small></div><span class="pill ${q.sourceKind==='ai'?'primary':'green'}">${q.sourceKind==='ai'?'AI practice':'Notes'}</span></div>`).join('');
+    return `${pageHead('QUESTION BANK','Practice Arena','Build a custom question set using module, topic, difficulty and question-type filters. Answers and explanations appear after you submit.')}
+      <div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Build your practice set</h2><p class="section-sub">${questions.length} questions available · ${DATA.counts.sourceQuestions} from uploaded notes · ${DATA.counts.aiQuestions} AI-generated</p></div><span class="pill primary">Flexible practice</span></div>
+      <div class="form-grid"><div class="field"><label>Module</label><select id="practice-module"><option value="all">All modules</option>${moduleOptions}</select></div><div class="field"><label>Topic</label><select id="practice-topic"><option value="all">All topics</option>${topicOptions}</select></div><div class="field"><label>Difficulty</label><select id="practice-difficulty"><option value="all">All levels</option>${['Foundation','Intermediate','Advanced'].map(x=>`<option ${practiceForm.difficulty===x?'selected':''}>${x}</option>`).join('')}</select></div><div class="field"><label>Question type</label><select id="practice-type"><option value="all">All types</option><option value="single">Single answer</option><option value="multiple">Select all that apply</option><option value="truefalse">True / False</option><option value="scenario">Scenario</option><option value="statement">Statement</option><option value="not-except">NOT / EXCEPT</option><option value="assertion-reason">Assertion &amp; Reason</option><option value="match">Match the following</option><option value="sequence">Sequence / Order</option><option value="fill-blank">Fill in the blank</option></select></div><div class="field"><label>Number of questions</label><select id="practice-count">${[5,10,15,20,30,40].map(n=>`<option value="${n}" ${String(n)===practiceForm.count?'selected':''}>${n} questions</option>`).join('')}</select></div><div class="field"><label>Search keywords</label><input id="practice-query" placeholder="e.g. hypothesis, COPE, methodology" value="${escapeHTML(practiceForm.query)}"></div></div>
+      <div class="page-header-actions" style="margin-top:14px"><button class="btn" data-action="start-practice">Start practice · ${Math.min(Number(practiceForm.count),filtered.length)} questions</button><button class="btn secondary" data-action="clear-practice">Clear filters</button></div></div>
+      <div class="section-head-row" style="margin-top:22px"><div><h2 class="section-heading">Question preview</h2><p class="section-sub">Showing ${Math.min(12,filtered.length)} of ${filtered.length} matching questions.</p></div><span class="pill">Preview only</span></div>
+      <div class="card">${list||`<div class="empty-state"><h3>No questions match these filters</h3><p>Try a broader module, topic or difficulty selection.</p></div>`}</div>
+      <div class="notice" style="margin-top:14px">Question-source labels are preserved. AI-generated questions are practice predictions based on your notes, not actual or repeated past-paper questions.</div>`;
+  }
+  function filterQuestions(f){return questions.filter(q=>(f.module==='all'||q.moduleId===f.module)&&(f.topic==='all'||q.topicId===f.topic)&&(f.difficulty==='all'||q.difficulty===f.difficulty)&&(f.type==='all'||q.type===f.type)&&(!f.query||(`${q.prompt} ${q.options.join(' ')}`).toLowerCase().includes(f.query.toLowerCase())));}
+  function renderMock(){
+    const last=[...state.attempts].reverse().find(a=>a.kind==='mock');const perModule=modules.map(m=>{const count=questions.filter(q=>q.moduleId===m.id).length;return `<div class="activity-item"><div class="activity-dot">${m.roman}</div><div style="flex:1"><strong>Module ${m.roman}</strong><small>${count} available questions</small></div><span class="pill">10 in mock</span></div>`;}).join('');
+    return `${pageHead('FINAL ASSESSMENT','40-mark Mock Examination','A balanced, full-syllabus practice paper with 40 questions and one mark per question. No answers are revealed until submission.')}
+      <div class="grid grid-2"><div class="card card-pad"><div class="eyebrow">FINAL QUEST</div><h2 class="page-title" style="font-size:30px">40 questions.<br>40 marks.</h2><p class="page-description">A fresh balanced set is selected across all four modules each time. You can review the answer sheet before submitting.</p><div class="grid grid-3" style="margin-top:18px"><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Questions</div></div><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Total marks</div></div><div class="stat-card" style="padding:0"><div class="stat-value">10</div><div class="stat-label">Per module</div></div></div><div class="field" style="margin-top:17px;max-width:220px"><label>Optional time limit</label><select id="mock-timer"><option value="0">No timer</option><option value="30">30 minutes</option><option value="45" selected>45 minutes</option><option value="60">60 minutes</option></select></div><button class="btn" style="margin-top:12px" data-action="start-mock">Start 40-mark mock →</button></div><div class="card card-pad"><h2 class="section-heading">Paper blueprint</h2><p class="section-sub">Equal coverage across the four syllabus modules.</p><div class="activity-list" style="margin-top:17px">${perModule}</div></div></div>
+      <div class="notice" style="margin-top:16px">${last?`Your latest mock: <strong>${last.score}/40 (${last.percentage}%)</strong> on ${fmtDate(last.completedAt)}. Best scores are preserved when you replay.`:'No mock attempt yet. Your result will appear here after you submit your first paper.'} Each new mock draws a fresh balanced question set from the current bank.</div>`;
+  }
+
+  function renderHistory(){
+    const attempts=[...state.attempts].reverse();
+    return `${pageHead('YOUR RECORD','Battle History','Every submitted attempt is saved on this device. Replaying a battle creates a new attempt and never overwrites your best score.')}
+      ${attempts.length?`<div class="card"><div class="table-wrap"><table class="data-table"><thead><tr><th>Battle</th><th>Mode</th><th>Score</th><th>Accuracy</th><th>Time</th><th>Completed</th><th></th></tr></thead><tbody>${attempts.map(a=>`<tr><td><strong>${escapeHTML(a.label)}</strong></td><td><span class="pill">${escapeHTML(a.kind)}</span></td><td>${a.score}/${a.total}</td><td><strong>${a.percentage}%</strong></td><td>${fmtDuration(a.durationSeconds)}</td><td>${fmtDate(a.completedAt)}</td><td><button class="btn secondary small" data-action="open-result" data-attempt="${a.id}">Review</button></td></tr>`).join('')}</tbody></table></div></div>`:emptyState('◷','Your battle history is empty','Only submitted battles appear here. Start with a topic battle or a custom practice set.',btn('Start practicing','go-practice'))}`;
+  }
+
+  function renderMistakes(){
+    const items=latestMistakes();
+    return `${pageHead('TARGETED REVISION','Mistake Review','Questions stay in this list while your latest submitted answer is incorrect. Answering correctly in a later attempt removes them from the current review queue.',items.length?`<button class="btn" data-action="retry-mistakes">Retry ${items.length} mistakes</button>`:'')}
+      ${items.length?`<div class="grid">${items.map(({question:q,answer})=>`<div class="card card-pad"><div class="question-meta"><span class="pill red">Needs review</span><span class="pill">${escapeHTML(moduleTopicLabel(q.topicId))}</span><span class="pill">${q.difficulty}</span></div><h3 style="font-family:var(--display);font-size:14px;line-height:1.55;margin:12px 0">${escapeHTML(q.prompt)}</h3><div class="grid grid-2"><div class="notice warning"><strong>Your latest answer</strong><br>${escapeHTML(answer.selected.map(i=>q.options[i]).join('; '))}</div><div class="notice success"><strong>Correct answer</strong><br>${escapeHTML(q.correct.map(i=>q.options[i]).join('; '))}</div></div><div class="explanation">${escapeHTML(q.explanation)}</div><button class="btn ghost small" style="margin-top:9px" data-action="open-topic" data-topic="${q.topicId}">Review lesson →</button></div>`).join('')}</div>`:emptyState('◎','No current mistakes','Submit a battle to start your mistake review. If you have already corrected every latest answer, this queue will be empty.',btn('Open Practice Arena','go-practice'))}`;
+  }
+
+  function renderAnalytics(){
+    const prog=overallProgress(),stats=getAnsweredStats(),seconds=state.attempts.reduce((s,a)=>s+a.durationSeconds,0);const recent=[...state.attempts].slice(-8);
+    const byModule=modules.map(m=>{const ids=new Set(questions.filter(q=>q.moduleId===m.id).map(q=>q.id));let a=0,c=0;state.attempts.forEach(at=>at.answers.forEach(x=>{if(ids.has(x.questionId)&&x.selected?.length){a++;if(x.correct)c++;}}));return {m,a,c,p:a?Math.round(c/a*100):null};});
+    return `${pageHead('MEASURE YOUR MASTERY','Progress & Analytics','All metrics below are calculated from lessons you marked complete and submitted battles. No estimated study streaks or fabricated scores.')}
+      <div class="grid grid-4"><div class="card stat-card"><div class="stat-label">Syllabus completion</div><div class="stat-value">${prog.pct}%</div><div class="stat-detail">${prog.done}/${prog.total} lessons</div>${progressBar(prog.pct)}</div><div class="card stat-card"><div class="stat-label">Submitted battles</div><div class="stat-value">${state.attempts.length}</div><div class="stat-detail">All practice modes</div></div><div class="card stat-card"><div class="stat-label">Answer accuracy</div><div class="stat-value">${stats.accuracy===null?'—':stats.accuracy+'%'}</div><div class="stat-detail">${stats.correct}/${stats.attempted} answered correctly</div></div><div class="card stat-card"><div class="stat-label">Recorded battle time</div><div class="stat-value" style="font-size:22px">${state.attempts.length?fmtDuration(seconds):'—'}</div><div class="stat-detail">Elapsed time at submission</div></div></div>
+      <div class="grid grid-2" style="margin-top:17px"><div class="card card-pad"><h2 class="section-heading">Module accuracy</h2><p class="section-sub">Based on attempted questions across all submitted battles.</p><div class="chart-bars" style="margin-top:20px">${byModule.map(x=>`<div class="chart-row"><span>Module ${x.m.roman}</span><div class="bar"><span style="width:${x.p??0}%"></span></div><strong>${x.p===null?'—':x.p+'%'}</strong></div>`).join('')}</div></div><div class="card card-pad"><h2 class="section-heading">Recent score trend</h2><p class="section-sub">Latest eight submitted attempts, oldest to newest.</p>${recent.length?`<div style="height:155px;display:flex;align-items:flex-end;gap:9px;margin-top:17px">${recent.map(a=>`<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px"><strong style="font-size:9px">${a.percentage}%</strong><div style="width:100%;max-width:34px;height:105px;background:var(--surface-3);border-radius:7px;display:flex;align-items:flex-end;overflow:hidden"><div style="width:100%;height:${a.percentage}%;background:var(--primary);border-radius:7px"></div></div><span style="font-size:8px;color:var(--muted)">${new Date(a.completedAt).toLocaleDateString(undefined,{month:'numeric',day:'numeric'})}</span></div>`).join('')}</div>`:`<div class="empty-state" style="padding:30px 10px"><div class="empty-icon">▥</div><h3>No score trend yet</h3><p>Submit a battle to begin your real score history.</p></div>`}</div></div>
+      <div class="card card-pad" style="margin-top:17px"><h2 class="section-heading">Lesson mastery</h2><p class="section-sub">Lesson completion is tracked separately from MCQ accuracy.</p><div class="grid grid-2" style="margin-top:16px">${modules.map(m=>{const p=moduleProgress(m);return `<div><div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:7px"><strong>Module ${m.roman} · ${escapeHTML(m.title)}</strong><span class="muted">${p.done}/${p.total}</span></div>${progressBar(p.pct,p.pct===100)}</div>`;}).join('')}</div></div>`;
+  }
+
+  function renderPapers(){
+    const freq=allTopics.map(t=>({t,count:state.paperQuestions.filter(q=>q.topicId===t.id).length})).filter(x=>x.count>0).sort((a,b)=>b.count-a.count);
+    return `${pageHead('REAL PAPERS ONLY','Question Paper Analysis','This section records only examination papers you actually add. It will not invent repeated topics, frequency charts or previous-year patterns.')}
+      <div class="notice warning" style="margin-bottom:16px"><strong>No previous-year papers were supplied initially.</strong> AI-generated practice questions elsewhere in this app are not treated as actual examination questions.</div>
+      <div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Add an examination paper</h2><p class="section-sub">Choose a PDF or image from your device. This offline version records the file name and lets you tag extracted questions manually; it does not upload the file or run OCR.</p><div class="upload-box" style="margin-top:15px"><div style="font-size:24px;color:var(--primary)">⇧</div><strong style="display:block;font-size:11px;margin:7px 0">Select a question paper</strong><input id="paper-upload" type="file" accept=".pdf,image/*"><div class="tiny muted" style="margin-top:8px">PDF, PNG, JPG, WEBP</div></div></div><div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Your paper library</h2><p class="section-sub">${state.papers.length} paper${state.papers.length===1?'':'s'} added on this device.</p></div></div>${state.papers.length?state.papers.map(p=>`<div class="activity-item" style="padding:9px 0;border-bottom:1px solid var(--line)"><div class="activity-dot">▧</div><div style="flex:1;min-width:0"><strong>${escapeHTML(p.name)}</strong><small>${fmtDate(p.addedAt)}</small></div><span class="pill">${state.paperQuestions.filter(q=>q.paperId===p.id).length} tagged</span></div>`).join(''):`<div class="tiny muted" style="padding:20px 0">No previous-year papers added yet.</div>`}</div></div>
+      <div class="card card-pad" style="margin-top:16px"><div class="section-head-row"><div><h2 class="section-heading">Tag actual questions</h2><p class="section-sub">After reading a paper, enter its questions and assign each one to a syllabus topic.</p></div><button class="btn small" data-action="toggle-paper-form" ${state.papers.length?'':'disabled'}>${paperFormOpen?'Close':'＋ Add question'}</button></div>${paperFormOpen?`<div class="form-grid"><div class="field"><label>Source paper</label><select id="paper-question-paper">${state.papers.map(p=>`<option value="${p.id}" ${paperRecordForm.paperId===p.id?'selected':''}>${escapeHTML(p.name)}</option>`).join('')}</select></div><div class="field"><label>Syllabus topic</label><select id="paper-question-topic">${modules.map(m=>`<optgroup label="Module ${m.roman}">${m.topics.map(t=>`<option value="${t.id}" ${paperRecordForm.topicId===t.id?'selected':''}>${escapeHTML(t.title)}</option>`).join('')}</optgroup>`).join('')}</select></div><div class="field full"><label>Actual question text (optional but recommended)</label><textarea id="paper-question-prompt" placeholder="Type or paste the question from the uploaded paper">${escapeHTML(paperRecordForm.prompt)}</textarea></div></div><button class="btn" style="margin-top:12px" data-action="save-paper-question">Save tagged question</button>`:`<p class="tiny muted">${state.papers.length?'Add a question after selecting a paper above.':'Add a paper first to enable manual question tagging.'}</p>`}</div>
+      <div class="card card-pad" style="margin-top:16px"><div class="section-head-row"><div><h2 class="section-heading">Topic frequency</h2><p class="section-sub">Counts are based only on manually tagged questions from your uploaded papers.</p></div>${freq.length?'<span class="pill green">Real paper data</span>':''}</div>${freq.length?`<div class="chart-bars">${freq.map(x=>`<div class="chart-row"><span>${escapeHTML(x.t.title)}</span><div class="bar"><span style="width:${x.count/Math.max(...freq.map(y=>y.count))*100}%"></span></div><strong>${x.count}</strong></div>`).join('')}</div>`:`<div class="empty-state" style="padding:25px 10px"><div class="empty-icon">▥</div><h3>No frequency data yet</h3><p>Once you add real paper questions and tag their topics, actual counts will appear here. Nothing is estimated.</p></div>`}</div>`;
+  }
+
+  function renderSettings(){
+    return `${pageHead('YOUR DEVICE · YOUR DATA','Settings & backup','Progress, lesson positions, answers and battle history are stored locally in this browser. Export a backup before changing devices.')}
+      <div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Appearance</h2><p class="section-sub">Choose a comfortable reading theme.</p><div class="activity-item" style="margin-top:15px"><div class="activity-dot">◐</div><div style="flex:1"><strong>${state.theme==='dark'?'Dark mode':'Light mode'}</strong><small>Theme is saved on this device.</small></div><button class="btn secondary small" data-action="theme-toggle">Switch theme</button></div></div><div class="card card-pad"><h2 class="section-heading">Progress backup</h2><p class="section-sub">Export your progress and import it later on this or another browser.</p><div class="page-header-actions" style="margin-top:15px"><button class="btn" data-action="export-data">↓ Export backup (.json)</button><label class="btn secondary" for="import-data" style="cursor:pointer">↑ Import backup</label><input id="import-data" type="file" accept="application/json,.json" style="display:none"></div></div></div>
+      <div class="card card-pad" style="margin-top:16px"><h2 class="section-heading">Local storage summary</h2><div class="grid grid-3" style="margin-top:15px"><div><div class="stat-value">${Object.keys(state.lessons).length}</div><div class="stat-label">Lesson records</div></div><div><div class="stat-value">${state.attempts.length}</div><div class="stat-label">Battle attempts</div></div><div><div class="stat-value">${state.paperQuestions.length}</div><div class="stat-label">Tagged paper questions</div></div></div><p class="tiny muted" style="margin-top:14px">This standalone version does not require an account or send your study data to a server. Clearing browser data may erase progress unless you export a backup.</p></div>
+      <div class="card card-pad" style="margin-top:16px;border-color:#f0c7cb"><h2 class="section-heading">Reset progress</h2><p class="section-sub">This removes lesson completion, attempts, best scores and local paper tags from this browser. It cannot be undone unless you have a backup.</p><button class="btn danger" style="margin-top:13px" data-action="reset-progress">Reset all local progress</button></div>`;
+  }
+
+  function beginBattle(kind,opts={}){
+    let qs=[];
+    if(opts.questionIds){qs=opts.questionIds.map(qById).filter(Boolean);}
+    else if(kind==='topic'){qs=questions.filter(q=>q.topicId===opts.topicId);}
+    else if(kind==='boss'){qs=shuffle(questions.filter(q=>q.moduleId===opts.moduleId)).slice(0,10);}
+    else if(kind==='mock'){qs=modules.flatMap(m=>shuffle(questions.filter(q=>q.moduleId===m.id)).slice(0,10));qs=shuffle(qs).slice(0,40);}
+    else if(kind==='mistakes'){qs=(opts.questionIds||[]).map(qById).filter(Boolean);}
+    else if(kind==='practice'){qs=opts.questionIds?opts.questionIds.map(qById).filter(Boolean):shuffle(filterQuestions(opts.filters||practiceForm)).slice(0,Number(opts.count||20));}
+    qs=shuffle(qs);
+    if(!qs.length){toast('No questions available for this battle.','error');return;}
+    const m=opts.moduleId?byModule(opts.moduleId):opts.topicId?byModule(byTopic(opts.topicId)?.moduleId):null;
+    const t=opts.topicId?byTopic(opts.topicId):null;
+    const label=opts.label||(kind==='topic'?`${t?.title||'Topic'} · Topic Battle`:kind==='boss'?`Module ${m?.roman} · Boss Battle`:kind==='mock'?'Final 40-mark Mock Exam':kind==='mistakes'?'Mistake Retry':'Custom Practice Set');
+    state.activeBattle={kind,label,moduleId:opts.moduleId||t?.moduleId||null,topicId:opts.topicId||null,questionIds:qs.map(q=>q.id),answers:{},flags:[],current:0,startedAt:Date.now(),timeLimitSeconds:opts.timeLimitSeconds||0,replay:{kind,moduleId:opts.moduleId||t?.moduleId||null,topicId:opts.topicId||null,questionIds:qs.map(q=>q.id)}};
+    save();go('/battle');
+  }
+  function submitBattle(force=false){
+    const b=state.activeBattle;if(!b)return;const qs=getBattleQuestions(b);const unanswered=qs.filter(q=>!(b.answers[q.id]||[]).length).length;
+    if(unanswered&&!force&&!confirm(`You have ${unanswered} unanswered question${unanswered===1?'':'s'}. Submit anyway?`))return;
+    const answers=qs.map(q=>{const selected=[...(b.answers[q.id]||[])].sort((a,b)=>a-b);const correct=[...q.correct].sort((a,b)=>a-b);return {questionId:q.id,selected,correct:JSON.stringify(selected)===JSON.stringify(correct)};});
+    const score=answers.filter(a=>a.correct).length;const attempt={id:`att-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,kind:b.kind,label:b.label,moduleId:b.moduleId,topicId:b.topicId,score,total:qs.length,percentage:Math.round(score/qs.length*100),durationSeconds:Math.round((Date.now()-b.startedAt)/1000),completedAt:new Date().toISOString(),answers,replay:b.replay};
+    state.attempts.push(attempt);setBest(attempt);state.xp+=5+score;state.activeBattle=null;save();toast(`Battle submitted · ${score}/${qs.length}`,'success');go(`/result/${attempt.id}`);
+  }
+  function retryAttempt(id,wrongOnly=false){const a=state.attempts.find(x=>x.id===id);if(!a)return;let ids=wrongOnly?a.answers.filter(x=>!x.correct&&x.selected.length).map(x=>x.questionId):a.replay?.questionIds||a.answers.map(x=>x.questionId);if(!ids.length){toast('There are no incorrect answered questions to retry.');return;}beginBattle(wrongOnly?'mistakes':(a.replay?.kind||a.kind),{questionIds:ids,label:wrongOnly?'Retry incorrect answers':`Replay · ${a.label}`,moduleId:a.moduleId,topicId:a.topicId});}
+
+  let timerHandle=null;
+  function syncTimer(){
+    if(timerHandle){clearInterval(timerHandle);timerHandle=null;}
+    const b=state.activeBattle;
+    if(!b||!b.timeLimitSeconds)return;
+    const update=()=>{
+      if(!state.activeBattle){if(timerHandle)clearInterval(timerHandle);timerHandle=null;return;}
+      const left=Math.max(0,b.timeLimitSeconds-Math.floor((Date.now()-b.startedAt)/1000));
+      const node=$('#battle-timer');
+      if(node){const mm=String(Math.floor(left/60)).padStart(2,'0'),ss=String(left%60).padStart(2,'0');node.textContent=`Time left ${mm}:${ss}`;node.classList.toggle('red',left<=60);}
+      if(left<=0){if(timerHandle)clearInterval(timerHandle);timerHandle=null;submitBattle(true);}
+    };
+    update();timerHandle=setInterval(update,1000);
+  }
+
+  document.addEventListener('click',e=>{
+    const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);return;}
+    const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
+    if(a==='open-sidebar')return openSidebar();if(a==='close-sidebar')return closeSidebar();if(a==='theme-toggle'){state.theme=state.theme==='dark'?'light':'dark';save();render();return;}
+    if(a==='go-campaign')return go('/campaign');if(a==='go-practice')return go('/practice');if(a==='go-mock')return go('/mock');if(a==='go-history')return go('/history');if(a==='go-mistakes')return go('/mistakes');if(a==='go-analytics')return go('/analytics');
+    if(a==='open-module')return go(`/module/${el.dataset.module}`);if(a==='open-topic')return go(`/lesson/${el.dataset.topic}`);
+    if(a==='topic-battle')return beginBattle('topic',{topicId:el.dataset.topic});if(a==='boss-battle')return beginBattle('boss',{moduleId:el.dataset.module});if(a==='continue-battle'){if(state.activeBattle)return go('/battle');return;}
+    if(a==='lesson-prev'||a==='lesson-next'||a==='lesson-goto'){
+      const t=byTopic(el.dataset.topic);if(!t)return;const max=t.slides.length-1;let idx=Number(state.lessonPositions[t.id]||0);if(a==='lesson-prev')idx=Math.max(0,idx-1);else if(a==='lesson-next')idx=Math.min(max,idx+1);else idx=Math.max(0,Math.min(max,Number(el.dataset.slide)));state.lessonPositions[t.id]=idx;save();render();return;
+    }
+    if(a==='mark-lesson'){const t=byTopic(el.dataset.topic);if(!t)return;if(!state.lessons[t.id]?.completed){state.lessons[t.id]={completed:true,completedAt:new Date().toISOString()};state.xp+=10;save();toast('Lesson completed · +10 XP','success');}else toast('Lesson is already complete. Replay whenever you like.');render();return;}
+    if(a==='select-option'){
+      const b=state.activeBattle;if(!b)return;const q=qById(el.dataset.question);if(!q)return;const i=Number(el.dataset.index);const prev=b.answers[q.id]||[];if(q.type==='multiple'){b.answers[q.id]=prev.includes(i)?prev.filter(x=>x!==i):[...prev,i].sort((x,y)=>x-y);}else b.answers[q.id]=[i];save();render();return;
+    }
+    if(a==='battle-goto'){if(state.activeBattle){state.activeBattle.current=Number(el.dataset.index);save();render();}return;}
+    if(a==='battle-prev'||a==='battle-next'){if(state.activeBattle){state.activeBattle.current=Math.max(0,Math.min(state.activeBattle.questionIds.length-1,state.activeBattle.current+(a==='battle-next'?1:-1)));save();render();}return;}
+    if(a==='toggle-flag'){const b=state.activeBattle;if(!b)return;const id=el.dataset.question;b.flags=b.flags||[];b.flags=b.flags.includes(id)?b.flags.filter(x=>x!==id):[...b.flags,id];save();render();return;}
+    if(a==='battle-review'){if(!state.activeBattle)return;const qs=getBattleQuestions(state.activeBattle);const idx=qs.findIndex(q=>!(state.activeBattle.answers[q.id]||[]).length);state.activeBattle.current=idx>=0?idx:0;save();render();return;}
+    if(a==='submit-battle')return submitBattle();if(a==='replay-attempt')return retryAttempt(el.dataset.attempt,false);if(a==='retry-wrong')return retryAttempt(el.dataset.attempt,true);if(a==='retry-mistakes'){const ids=latestMistakes().map(x=>x.question.id);return beginBattle('mistakes',{questionIds:ids,label:'Mistake Review Battle'});}if(a==='open-result')return go(`/result/${el.dataset.attempt}`);
+    if(a==='start-practice'){const filters={module:$('#practice-module')?.value||'all',topic:$('#practice-topic')?.value||'all',difficulty:$('#practice-difficulty')?.value||'all',type:$('#practice-type')?.value||'all',query:$('#practice-query')?.value||''};practiceForm={...practiceForm,...filters,count:$('#practice-count')?.value||'20'};const qs=shuffle(filterQuestions(practiceForm)).slice(0,Number(practiceForm.count));return beginBattle('practice',{questionIds:qs.map(q=>q.id),label:`Practice Arena · ${qs.length} questions`});}
+    if(a==='clear-practice'){practiceForm={module:'all',topic:'all',difficulty:'all',type:'all',count:'20',query:''};render();return;}
+    if(a==='start-mock')return beginBattle('mock',{timeLimitSeconds:Number($('#mock-timer')?.value||0)*60});
+    if(a==='toggle-paper-form'){paperFormOpen=!paperFormOpen;render();return;}
+    if(a==='save-paper-question'){
+      const paperId=$('#paper-question-paper')?.value;const topicId=$('#paper-question-topic')?.value;const prompt=$('#paper-question-prompt')?.value.trim();if(!paperId||!topicId){toast('Choose a source paper and topic.','error');return;}state.paperQuestions.push({id:`pq-${Date.now()}`,paperId,topicId,prompt:prompt||'(Question text not entered)',addedAt:new Date().toISOString()});save();paperFormOpen=false;paperRecordForm={paperId:'',topicId:'',prompt:''};toast('Actual paper question tagged.','success');render();return;
+    }
+    if(a==='export-data'){const blob=new Blob([JSON.stringify({...state,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='syllabus-quest-progress-backup.json';link.click();URL.revokeObjectURL(url);toast('Progress backup exported.','success');return;}
+    if(a==='reset-progress'){if(!confirm('Reset all local progress, attempts, scores and paper tags? This cannot be undone.'))return;const theme=state.theme;state=blankState();state.theme=theme;save();toast('Local progress reset.');go('/dashboard');return;}
+  });
+
+  document.addEventListener('change',e=>{
+    if(e.target.id==='paper-upload'){
+      const file=e.target.files?.[0];if(!file)return;const id=`paper-${Date.now()}`;state.papers.push({id,name:file.name,type:file.type||'unknown',size:file.size,addedAt:new Date().toISOString()});save();toast(`Added paper record: ${file.name}. Tag questions manually below.`,'success');render();return;
+    }
+    if(e.target.id==='import-data'){
+      const file=e.target.files?.[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const incoming=JSON.parse(reader.result);if(!incoming||incoming.version!==1||!Array.isArray(incoming.attempts))throw new Error('This does not look like a Syllabus Quest backup.');if(!confirm('Import this backup and replace the current local progress?'))return;state={...blankState(),...incoming,activeBattle:null};save();toast('Backup imported.','success');render();}catch(err){toast(err.message||'Could not import backup.','error');}};reader.readAsText(file);return;
+    }
+    if(e.target.id?.startsWith('practice-')){
+      practiceForm.module=$('#practice-module')?.value||'all';practiceForm.topic=$('#practice-topic')?.value||'all';practiceForm.difficulty=$('#practice-difficulty')?.value||'all';practiceForm.type=$('#practice-type')?.value||'all';practiceForm.count=$('#practice-count')?.value||'20';practiceForm.query=$('#practice-query')?.value||'';
+      if(e.target.id==='practice-module'){practiceForm.topic='all';render();}else if(e.target.id==='practice-topic'||e.target.id==='practice-difficulty'||e.target.id==='practice-type'||e.target.id==='practice-count'){render();}
+    }
+  });
+  document.addEventListener('input',e=>{if(e.target.id==='practice-query')practiceForm.query=e.target.value;});
+  window.addEventListener('hashchange',render);
+  $('#mobile-scrim').addEventListener('click',closeSidebar);
+  // Restore an active battle and saved theme without losing answers.
+  document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';
+  if(!location.hash)location.hash='/dashboard';else render();
+})();
+
+</script>
 </body>
 </html>
