@@ -91,3 +91,31 @@ assert(!await server.verifyPassword('wrong-password',hash),'Incorrect password a
 assert(server.originAllowed({headers:{origin:'https://example.test',host:'example.test'}}),'Valid origin rejected');
 assert(!server.originAllowed({headers:{origin:'https://other.test',host:'example.test'}}),'Cross-origin request accepted');
 console.log('Cloud validation, deduplication, score recomputation, password hashing and origin checks passed.');
+
+/* Regression: session restoration must never flash a login popup for an authenticated visitor. */
+const startupSource=app.slice(app.indexOf('  async function initAccount(){'),app.indexOf('  async function submitAccount(e){'));
+assert(startupSource.includes("requestCloud('session'"),'Session startup not found');
+async function testSessionStartup(result, error=null){
+ const events=[],dialog={open:false};
+ const ctx={checkingSession:true,sessionCheckError:'',cloudStatus:'',sessionData:null,AbortController,setTimeout,clearTimeout,
+  requestCloud:async()=>{events.push('session');if(error)throw error;return result;},
+  updateAccountChrome:()=>events.push('chrome'),
+  render:()=>{events.push(ctx.checkingSession?'loading':ctx.sessionCheckError?'retry':'render');},
+  activateAccount:r=>events.push('resume:'+r.user.kind),
+  showAccount:()=>{dialog.open=true;events.push('popup');},
+  $:()=>dialog};
+ await runInNewContext(startupSource+'\ninitAccount();',ctx);
+ return {events,ctx};
+}
+for(const kind of ['guest','registered']){
+ const r=await testSessionStartup({user:{kind,id:'test-account'},progress:{}});
+ assert(r.events.includes('resume:'+kind)&&!r.events.includes('popup'),'Returning '+kind+' saw login popup');
+ assert(r.events.indexOf('loading')<r.events.indexOf('session'),'Session loading state missing');
+}
+const fresh=await testSessionStartup({user:null});
+assert(fresh.events.includes('popup')&&fresh.events.indexOf('popup')>fresh.events.indexOf('session'),'New user did not receive popup after session check');
+const failed=await testSessionStartup(null,new Error('Offline'));
+assert(failed.events.includes('retry')&&!failed.events.includes('popup')&&!failed.events.some(x=>x.startsWith('resume:')),'Network failure treated as a confirmed logout');
+assert(app.indexOf('if(checkingSession){updateSidebar')<app.indexOf("if(!account&&!offlineMode&&p[0]!=='leaderboards')"),'Route rendering may open popup before session check');
+assert(app.includes("if(a==='account-open'&&!checkingSession)return showAccount"),'Voluntary account popup unavailable');
+console.log('Session startup checks passed: existing guests and registered users resume silently, new users receive welcome, failed checks offer retry.');

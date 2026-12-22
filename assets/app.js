@@ -163,20 +163,21 @@
 
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
   let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
+  let checkingSession=true, sessionCheckError='';
   let leaderboardRows=null, leaderboardOffset=0, leaderboardError='', adminRows=null, adminOffset=0, adminError='', adminDetail=null, adminSearch='';
   const accountStorage=id=>STORAGE_KEY+':account:'+id;
   let storageKey=STORAGE_KEY;
   const readCache=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
   const hasProgress=v=>!!(v&&((v.attempts||[]).length||Object.keys(v.lessons||{}).length));
   function cloudPayload(s){return {version:1,lessons:s.lessons||{},lessonPositions:s.lessonPositions||{},attempts:s.attempts||[],theme:s.theme};}
-  async function requestCloud(action,body={}){
-    const r=await fetch('/api/sq',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})});
+  async function requestCloud(action,body={},signal){
+    const r=await fetch('/api/sq',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body}),signal});
     let data;try{data=await r.json();}catch{throw new Error('Cloud service unavailable. Try again or continue offline.');}
     if(!r.ok){const err=new Error(data.error||'Cloud request failed.');err.status=r.status;throw err;}return data;
   }
   function updateAccountChrome(){
     const status=$('#cloud-status');if(status)status.textContent=cloudStatus;
-    const button=$('#account-button');if(button)button.textContent=account?account.name+' · '+(account.kind==='guest'?'Guest':'Account'):'Choose account';
+    const button=$('#account-button');if(button){button.disabled=checkingSession;button.textContent=checkingSession?'Checking account…':account?account.name+' · '+(account.kind==='guest'?'Guest':'Account'):'Choose account';}
     const admin=$('#admin-nav');if(admin)admin.hidden=!account?.admin;
   }
   function mergeLocal(remote,local,extra=null){
@@ -228,6 +229,8 @@
     importedPending=!!(importSource&&markImported)||local?._cloudImportedPending===true;state._cloudImportedPending=importedPending;
     lastCloudFingerprint='';cloudPending=true;cloudStatus='Sync pending';saveLocal();updateAccountChrome();
     const dialog=$('#account-dialog');if(dialog.open)dialog.close();render();scheduleCloud();
+    if(route().parts[0]==='admin'&&account.admin)loadAdmin(0);
+    if(route().parts[0]==='leaderboards')loadLeaderboard(0);
   }
   function accountNotice(){return 'Study history is stored on our server and may be viewed by authorized administrators. Completion order uses the time our server first records all 41 lessons complete. Choose whether your display name appears publicly.';}
   function showAccount(mode='welcome',message=''){
@@ -255,9 +258,20 @@
     if(!d.open)d.showModal();
   }
   async function initAccount(){
-    updateAccountChrome();showAccount('welcome','');
-    try{const result=await requestCloud('session');if(!accountBusy&&!account){sessionData=result;if($('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome');}}
-    catch(e){if(!accountBusy&&!account&&$('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome',e.message);}
+    checkingSession=true;sessionCheckError='';cloudStatus='Checking session…';updateAccountChrome();render();
+    let result;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),15000);
+    try{result=await requestCloud('session',{},controller.signal);}
+    catch(e){
+      checkingSession=false;sessionCheckError=e.name==='AbortError'?'The session check timed out. Retry or choose offline study.':e.message;
+      cloudStatus='Session check unavailable';updateAccountChrome();render();return;
+    }finally{clearTimeout(timeout);}
+    checkingSession=false;sessionData=result;
+    if(result?.user){activateAccount(result);return;}
+    cloudStatus='Local only';updateAccountChrome();render();
+    // Only a confirmed absence of a valid session triggers the welcome popup.
+    if(!$('#account-dialog').open)showAccount('welcome');
   }
   async function submitAccount(e){
     e.preventDefault();if(accountBusy)return;accountBusy=true;const f=e.target,mode=f.dataset.mode;
@@ -281,7 +295,7 @@
     try{
       if(account){await flushCloud();if(cloudPending&&!confirm('Some progress has not synced. Keep it locally and sign out?'))return;}
       const current=account||sessionData?.user;if(current)await requestCloud('logout',{accountId:current.id});
-      clearTimeout(cloudTimer);accountEpoch++;offlineMode=false;account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
+      clearTimeout(cloudTimer);accountEpoch++;offlineMode=false;checkingSession=false;sessionCheckError='';account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
     }catch(e){toast(e.message,'error');}finally{accountBusy=false;}
   }
   function renderLeaderboard(){
@@ -313,7 +327,12 @@
 
   function render(){
     const r=route(); const p=r.parts; let content=''; let active='/dashboard'; let crumb='Overview';
-    if(!account&&!offlineMode&&p[0]!=='leaderboards'){updateSidebar('');setTopbar('','Welcome');$('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;}
+    if(checkingSession){updateSidebar('');setTopbar('','Connecting');$('#app-content').innerHTML=pageHead('WELCOME','Restoring your session','Checking your secure account session.');return;}
+    if(!account&&!offlineMode&&p[0]!=='leaderboards'){
+      updateSidebar('');setTopbar('','Welcome');
+      if(sessionCheckError){$('#app-content').innerHTML=pageHead('WELCOME','Could not check your session',escapeHTML(sessionCheckError),btn('Retry session','account-retry')+' '+btn('Choose account','account-open','secondary')+' '+btn('Study offline','account-offline','ghost'));return;}
+      $('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;
+    }
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
     else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
     else if(p[0]==='module'){active=`/module/${p[1]}`;const m=byModule(p[1]);crumb=m?`Module ${m.roman}`:'Module';content=m?renderModule(m):emptyState('◇','Module not found','Choose a module from the campaign map.',btn('Open campaign','go-campaign'));}
@@ -519,12 +538,13 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
-    if(a==='account-open')return showAccount('welcome');
+    if(a==='account-retry'&&!checkingSession)return initAccount();
+    if(a==='account-open'&&!checkingSession)return showAccount('welcome',sessionCheckError);
     if(a==='account-guest'||a==='account-register'||a==='account-login')return showAccount(a.split('-')[1]);
     if(a==='account-back')return showAccount('welcome');
     if(a==='account-resume'){if(account){$('#account-dialog').close();return;}if(sessionData?.user)return activateAccount(sessionData);}
     if(a==='account-logout')return logoutAccount();
-    if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';$('#account-dialog').close();updateAccountChrome();render();return;}
+    if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';if($('#account-dialog').open)$('#account-dialog').close();updateAccountChrome();render();return;}
     if(a==='account-public-leaderboard'){$('#account-dialog').close();go('/leaderboards');loadLeaderboard(0);return;}
     if(a==='leaderboard-refresh')return loadLeaderboard(leaderboardOffset);
     if(a==='leaderboard-prev'||a==='leaderboard-next')return loadLeaderboard(leaderboardOffset+(a==='leaderboard-next'?50:-50));
@@ -604,7 +624,7 @@
   document.addEventListener('input',e=>{if(e.target.id==='practice-query')practiceForm.query=e.target.value;});
   document.addEventListener('keydown',e=>{if(e.target.id==='bank-query'&&e.key==='Enter'){e.preventDefault();readBankFilters();bankPage=0;render();}});
   document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);});
-  $('#account-dialog').addEventListener('cancel',e=>e.preventDefault());
+  $('#account-dialog').addEventListener('cancel',e=>{if(!account&&!offlineMode)e.preventDefault();});
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
   window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open){cloudPending=true;flushCloud();}});
   window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards'&&leaderboardRows===null)loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
