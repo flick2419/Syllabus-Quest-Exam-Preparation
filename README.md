@@ -16,7 +16,7 @@
 | IV | Publication Ethics | 31 | 10 |
 | **Total** | | **135** | **41** |
 
-The current question bank contains 171 questions, including 75 from the uploaded notes' practice material and 96 AI-generated practice questions. Generated questions are not official or confirmed examination questions. No previous-year paper frequency is fabricated.
+The current question bank contains 282 distinct active questions, including 45 from the uploaded notes' practice material and 237 AI-generated practice questions. Duplicate and closely paraphrased variants are archived for old result history and excluded from new practice. Generated questions are not official or confirmed examination questions. No previous-year paper frequency is fabricated.
 
 ## Features
 
@@ -24,6 +24,8 @@ The current question bank contains 171 questions, including 75 from the uploaded
 - Topic Battles, module Boss Battles and a 40-mark final mock.
 - Single-answer and multiple-select questions, answer navigator and flag-for-review.
 - Results with explanations, source labels, replay and best-score preservation.
+- Dedicated Question Bank with all questions, topic/module/level/format filters, search, answer reveals, pagination and practice controls.
+- 40-question mocks contain 10 unique questions per module, prioritizing unseen mock questions while they are available. Replays intentionally repeat a paper; old duplicate sets are repaired when replayed.
 - Practice Arena, Battle History, Mistake Review and Progress Analytics.
 - Question Paper Analysis with manual question entry and topic tagging.
 - Local progress storage and JSON export/import.
@@ -36,6 +38,7 @@ Dependency-free HTML, CSS and JavaScript. No build step, package manager, API ke
 index.html
 assets/styles.css
 assets/data.js
+assets/question-selection.js
 assets/app.js
 vercel.json
 .github/workflows/quality.yml

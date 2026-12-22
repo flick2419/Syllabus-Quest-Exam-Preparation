@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 
-const required = ['index.html','assets/styles.css','assets/data.js','assets/app.js','vercel.json','SECURITY.md'];
+const required = ['index.html','assets/styles.css','assets/data.js','assets/question-selection.js','assets/app.js','vercel.json','SECURITY.md'];
 for (const file of required) if (!existsSync(file)) throw new Error('Missing '+file);
 const html=readFileSync('index.html','utf8');
 const css=readFileSync('assets/styles.css','utf8');
@@ -15,9 +16,9 @@ if (!css.includes("'DM Sans'") || !css.includes("'Manrope'")) throw new Error('T
 const match=dataSource.match(/window\.SQ_DATA\s*=\s*([\s\S]*?)\s*;\s*$/);
 if (!match) throw new Error('Course data assignment missing');
 const data=JSON.parse(match[1]), topics=data.modules.flatMap(m=>m.topics), topicIds=new Set(topics.map(t=>t.id));
-if (data.modules.length!==4 || topics.length!==41 || data.questions.length!==171) throw new Error('Course counts do not match');
+if (data.modules.length!==4 || topics.length!==41 || data.questions.length!==data.counts.questions || data.questions.length<250) throw new Error('Course counts do not match');
 for (const q of data.questions) if (!topicIds.has(q.topicId) || !Array.isArray(q.correct) || !q.correct.length || q.correct.some(i=>!Number.isInteger(i)||i<0||i>=q.options.length)) throw new Error('Invalid answer data: '+q.id);
-for (const file of ['assets/data.js','assets/app.js']) {
+for (const file of ['assets/data.js','assets/question-selection.js','assets/app.js']) {
  const result=spawnSync(process.execPath,['--check',file],{encoding:'utf8'});
  if (result.status!==0) throw new Error(result.stderr||'Syntax error in '+file);
 }
@@ -26,4 +27,36 @@ const headers=config.headers.flatMap(x=>x.headers);
 const csp=headers.find(x=>x.key==='Content-Security-Policy')?.value||'';
 if (!csp.includes("script-src 'self'")) throw new Error('CSP script policy missing');
 for (const name of ['X-Content-Type-Options','X-Frame-Options','Referrer-Policy','Permissions-Policy','Strict-Transport-Security']) if (!headers.some(x=>x.key===name)) throw new Error('Missing header '+name);
-console.log('Syllabus Quest checks passed: 41 topics, 171 questions, syntax, CSP and security headers.');
+
+const ctx={};runInNewContext(readFileSync('assets/question-selection.js','utf8'),ctx);
+const {normalize,uniqueQuestions,selectMock}=ctx.SQ_SELECTION;
+const aliases=data.questionAliases||{};
+const activeIds=new Set(data.questions.map(q=>q.id));
+if(activeIds.size!==data.questions.length||new Set(data.questions.map(q=>normalize(q.prompt))).size!==data.questions.length)throw new Error('Duplicate active question IDs or prompts');
+if(uniqueQuestions(data.questions,aliases).length!==data.questions.length)throw new Error('Duplicate canonical questions');
+for(const q of data.legacyQuestions||[])if(!activeIds.has(aliases[q.id])||activeIds.has(q.id))throw new Error('Invalid archived question alias '+q.id);
+for(const t of topics)if(!data.questions.some(q=>q.topicId===t.id))throw new Error('Topic has no questions '+t.id);
+for(const m of data.modules)for(const level of ['Foundation','Intermediate','Advanced'])if(!data.questions.some(q=>q.moduleId===m.id&&q.difficulty===level))throw new Error('Missing difficulty in '+m.id);
+if(data.counts.sourceQuestions+data.counts.aiQuestions!==data.questions.length)throw new Error('Source counts do not match');
+const moduleIds=data.modules.map(m=>m.id);
+let history=[];
+const minPerModule=Math.min(...moduleIds.map(id=>data.questions.filter(q=>q.moduleId===id).length));
+const validate=paper=>{
+ if(paper.length!==40||uniqueQuestions(paper,aliases).length!==40)throw new Error('Mock must have 40 distinct questions');
+ for(const id of moduleIds)if(paper.filter(q=>q.moduleId===id).length!==10)throw new Error('Mock module imbalance '+id);
+};
+for(let i=0;i<Math.floor(minPerModule/10);i++){
+ const paper=selectMock(data.questions,moduleIds,history,aliases);validate(paper);
+ if(paper.some(q=>history.includes(q.id)))throw new Error('Mock repeated an available unseen question');
+ history.push(...paper.map(q=>q.id));
+}
+for(let i=0;i<100;i++)validate(selectMock(data.questions,moduleIds,history,aliases));
+const oldIds=(data.legacyQuestions||[]).slice(0,40).map(q=>q.id);
+validate(selectMock(data.questions,moduleIds,history,aliases,oldIds));
+const first=selectMock(data.questions,moduleIds,[],aliases);
+const replay=selectMock(data.questions,moduleIds,history,aliases,first.map(q=>q.id));
+validate(replay);
+if(replay.some(q=>!first.some(x=>x.id===q.id)))throw new Error('Replay did not preserve unique set');
+if(!html.includes('/assets/question-selection.js')||!html.includes('data-route="/bank"')||!app.includes('renderQuestionBank()'))throw new Error('Question bank navigation or selection asset missing');
+console.log('Syllabus Quest checks passed: '+topics.length+' topics, '+data.questions.length+' unique active questions, balanced mock and replay tests, syntax, CSP and security headers.');
+
