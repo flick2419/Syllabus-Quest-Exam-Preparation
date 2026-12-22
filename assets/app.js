@@ -16,14 +16,24 @@
   }
   let state=loadState();
   let practiceForm={module:'all',topic:'all',difficulty:'all',type:'all',count:'20',query:''};
+  let bankForm={module:'all',topic:'all',difficulty:'all',type:'all',query:''};
+  let bankPage=0;
   let paperFormOpen=false;
   let paperRecordForm={paperId:'',prompt:'',topicId:''};
   const modules=DATA.modules;
   const allTopics=modules.flatMap(m=>m.topics);
   const questions=DATA.questions;
+  const aliases=DATA.questionAliases||{};
+  const selection=globalThis.SQ_SELECTION;
+  const questionById=new Map([...questions,...(DATA.legacyQuestions||[])].map(q=>[q.id,q]));
+  const activeById=new Map(questions.map(q=>[q.id,q]));
+  const canonicalId=id=>selection.canonical(id,aliases);
+  const freshQuestion=id=>activeById.get(canonicalId(id));
+  const uniqueQuestions=items=>selection.uniqueQuestions(items,aliases);
+  const mockHistoryIds=()=>state.attempts.filter(a=>a.kind==='mock').flatMap(a=>a.answers.map(x=>x.questionId));
   const byTopic=id=>allTopics.find(t=>t.id===id);
   const byModule=id=>modules.find(m=>m.id===id);
-  const qById=id=>questions.find(q=>q.id===id);
+  const qById=id=>questionById.get(id);
 
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const safeText = (value, max=240) => typeof value === 'string' ? value.slice(0,max) : '';
@@ -40,7 +50,7 @@
     const validTopics=new Map(allTopics.map(t=>[t.id,t]));
     const validModules=new Set(modules.map(m=>m.id));
     const validKinds=new Set(['topic','boss','mock','mistakes','practice']);
-    const validQuestionIds=new Set(questions.map(q=>q.id));
+    const validQuestionIds=new Set(questionById.keys());
     const papers=(Array.isArray(incoming.papers)?incoming.papers:[]).map(p=>{
       if(!isRecord(p))return null;
       const id=safeId(p.id),name=safeText(p.name,180);
@@ -132,7 +142,7 @@
   function getAnsweredStats(){let attempted=0,correct=0,total=0;state.attempts.forEach(a=>{total+=a.total; a.answers.forEach(x=>{if(x.selected?.length){attempted++;if(x.correct)correct++;}});});return {attempted,correct,total,accuracy:attempted?Math.round(correct/attempted*100):null};}
   function bestScore(kind,scope){const key=`${kind}:${scope||'all'}`;return state.best[key]||null;}
   function setBest(attempt){const scope=attempt.kind==='topic'?attempt.topicId:attempt.kind==='boss'?attempt.moduleId:attempt.kind==='mock'?'final':attempt.kind==='practice'?'practice':attempt.kind;const key=`${attempt.kind}:${scope||'all'}`;const prev=state.best[key];if(!prev||attempt.percentage>prev.percentage)state.best[key]={percentage:attempt.percentage,score:attempt.score,total:attempt.total,attemptId:attempt.id};}
-  function latestMistakes(){const latest=new Map();state.attempts.forEach(a=>a.answers.forEach(x=>{if(x.selected?.length)latest.set(x.questionId,{...x,attemptId:a.id,when:a.completedAt});}));return questions.filter(q=>latest.get(q.id)?.correct===false).map(q=>({question:q,answer:latest.get(q.id)}));}
+  function latestMistakes(){const latest=new Map();state.attempts.forEach(a=>a.answers.forEach(x=>{if(x.selected?.length&&qById(x.questionId))latest.set(canonicalId(x.questionId),{...x,attemptId:a.id,when:a.completedAt});}));return [...latest.values()].filter(x=>x.correct===false).map(answer=>({question:qById(answer.questionId),answer}));}
   function achievementList(){const acc=getAnsweredStats();const cleared=modules.filter(m=>{const p=moduleProgress(m);const b=bestScore('boss',m.id);return p.done===p.total&&b&&b.percentage>=70;}).length;return [
     {name:'First Steps',desc:'Complete your first topic lesson',earned:overallProgress().done>0,icon:'✦'},
     {name:'First Battle',desc:'Submit your first battle',earned:state.attempts.length>0,icon:'⚔'},
@@ -159,6 +169,7 @@
     else if(p[0]==='battle'){active='/practice';crumb='Battle in progress';content=renderBattle();}
     else if(p[0]==='result'){active='/history';crumb='Battle results';content=renderResult(p[1]);}
     else if(p[0]==='practice'){active='/practice';crumb='Practice Arena';content=renderPractice();}
+    else if(p[0]==='bank'){active='/bank';crumb='Question Bank';content=renderQuestionBank();}
     else if(p[0]==='mock'){active='/mock';crumb='Final Mock Exam';content=renderMock();}
     else if(p[0]==='history'){active='/history';crumb='Battle History';content=renderHistory();}
     else if(p[0]==='mistakes'){active='/mistakes';crumb='Mistake Review';content=renderMistakes();}
@@ -247,12 +258,29 @@
       <div class="card">${list||`<div class="empty-state"><h3>No questions match these filters</h3><p>Try a broader module, topic or difficulty selection.</p></div>`}</div>
       <div class="notice" style="margin-top:14px">Question-source labels are preserved. AI-generated questions are practice predictions based on your notes, not actual or repeated past-paper questions.</div>`;
   }
+
+  function readBankFilters(){
+    bankForm={module:$('#bank-module')?.value||'all',topic:$('#bank-topic')?.value||'all',difficulty:$('#bank-difficulty')?.value||'all',type:$('#bank-type')?.value||'all',query:($('#bank-query')?.value||'').trim()};
+  }
+  function renderQuestionBank(){
+    const filtered=filterQuestions(bankForm), pageSize=12, pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+    bankPage=Math.min(Math.max(0,bankPage),pages-1);
+    const levels=[['Foundation','Easy'],['Intermediate','Medium'],['Advanced','Hard']];
+    const types={single:'Single answer',multiple:'Select all that apply',truefalse:'True / False',scenario:'Scenario',statement:'Statement','not-except':'NOT / EXCEPT','assertion-reason':'Assertion & Reason',match:'Match the following',sequence:'Sequence / Order','fill-blank':'Fill in the blank'};
+    const option=(value,label,current)=>`<option value="${escapeHTML(value)}" ${current===value?'selected':''}>${escapeHTML(label)}</option>`;
+    const cards=filtered.slice(bankPage*pageSize,(bankPage+1)*pageSize).map((q,i)=>`<article class="card bank-card"><div class="question-meta"><span class="pill primary">#${bankPage*pageSize+i+1}</span><span class="pill ${q.difficulty==='Advanced'?'red':q.difficulty==='Foundation'?'green':'amber'}">${escapeHTML(levels.find(l=>l[0]===q.difficulty)?.[1]||q.difficulty)}</span><span class="pill">${escapeHTML(types[q.type]||q.type)}</span><span class="pill">${q.sourceKind==='ai'?'AI practice':'From notes'}</span></div><p class="bank-topic">${escapeHTML(moduleTopicLabel(q.topicId))}</p><h3 class="bank-prompt">${escapeHTML(q.prompt)}</h3><ol class="bank-options" type="A">${q.options.map(o=>`<li>${escapeHTML(o)}</li>`).join('')}</ol><details class="bank-answer"><summary>Reveal answer & explanation</summary><div class="notice success"><strong>Correct: ${q.correct.map(i=>String.fromCharCode(65+i)+'. '+escapeHTML(q.options[i])).join('; ')}</strong><p>${escapeHTML(q.explanation)}</p><small>${escapeHTML(q.source||'Practice question')}</small></div></details><button class="btn secondary small" data-action="bank-one" data-question="${escapeHTML(q.id)}">Practice this question</button></article>`).join('');
+    return `${pageHead('REVISION LIBRARY','Question Bank',`Browse all ${questions.length} distinct practice questions across the complete syllabus. Reveal answers at your own pace or start a scored practice set.`)}
+      <div class="grid grid-3 bank-stats">${levels.map(([level,label])=>`<div class="card stat-card"><div class="stat-label">${label} · ${level}</div><div class="stat-value">${questions.filter(q=>q.difficulty===level).length}</div><div class="stat-detail">Questions available</div></div>`).join('')}</div>
+      <div class="card card-pad bank-filters"><h2 class="section-heading">Find questions</h2><div class="form-grid"><div class="field"><label for="bank-module">Module</label><select id="bank-module">${option('all','All modules',bankForm.module)}${modules.map(m=>option(m.id,'Module '+m.roman+' · '+m.title,bankForm.module)).join('')}</select></div><div class="field"><label for="bank-topic">Topic</label><select id="bank-topic">${option('all','All topics',bankForm.topic)}${allTopics.filter(t=>bankForm.module==='all'||t.moduleId===bankForm.module).map(t=>option(t.id,t.title,bankForm.topic)).join('')}</select></div><div class="field"><label for="bank-difficulty">Difficulty</label><select id="bank-difficulty">${option('all','All levels',bankForm.difficulty)}${levels.map(([v,l])=>option(v,l+' · '+v,bankForm.difficulty)).join('')}</select></div><div class="field"><label for="bank-type">Question format</label><select id="bank-type">${option('all','All formats',bankForm.type)}${Object.entries(types).map(([v,l])=>option(v,l,bankForm.type)).join('')}</select></div><div class="field"><label for="bank-query">Search keywords</label><input id="bank-query" placeholder="Search the question bank" value="${escapeHTML(bankForm.query)}"></div></div><div class="page-header-actions bank-actions"><button class="btn secondary" data-action="bank-search">Search</button><button class="btn ghost" data-action="bank-clear">Clear filters</button><button class="btn" data-action="bank-practice" ${filtered.length?'':'disabled'}>Practice up to 40 matching questions</button></div></div>
+      <div class="section-head-row bank-heading"><div><h2 class="section-heading">${filtered.length} matching questions</h2><p class="section-sub">${filtered.length?'Showing '+(bankPage*pageSize+1)+'–'+Math.min((bankPage+1)*pageSize,filtered.length):'Change the filters to find more questions.'} · Page ${bankPage+1} of ${pages}</p></div></div><div class="grid bank-list">${cards||emptyState('▤','No matching questions','Try a different topic, level or keyword.')}</div><div class="bank-pagination"><button class="btn secondary" data-action="bank-prev" ${bankPage===0?'disabled':''}>← Previous</button><span class="muted">Page ${bankPage+1} / ${pages}</span><button class="btn secondary" data-action="bank-next" ${bankPage>=pages-1?'disabled':''}>Next →</button></div><p class="tiny muted">Practice questions are based on the course notes; they are not confirmed exam questions.</p>`;
+  }
+
   function filterQuestions(f){return questions.filter(q=>(f.module==='all'||q.moduleId===f.module)&&(f.topic==='all'||q.topicId===f.topic)&&(f.difficulty==='all'||q.difficulty===f.difficulty)&&(f.type==='all'||q.type===f.type)&&(!f.query||(`${q.prompt} ${q.options.join(' ')}`).toLowerCase().includes(f.query.toLowerCase())));}
   function renderMock(){
     const last=[...state.attempts].reverse().find(a=>a.kind==='mock');const perModule=modules.map(m=>{const count=questions.filter(q=>q.moduleId===m.id).length;return `<div class="activity-item"><div class="activity-dot">${m.roman}</div><div style="flex:1"><strong>Module ${m.roman}</strong><small>${count} available questions</small></div><span class="pill">10 in mock</span></div>`;}).join('');
     return `${pageHead('FINAL ASSESSMENT','40-mark Mock Examination','A balanced, full-syllabus practice paper with 40 questions and one mark per question. No answers are revealed until submission.')}
-      <div class="grid grid-2"><div class="card card-pad"><div class="eyebrow">FINAL QUEST</div><h2 class="page-title" style="font-size:30px">40 questions.<br>40 marks.</h2><p class="page-description">A fresh balanced set is selected across all four modules each time. You can review the answer sheet before submitting.</p><div class="grid grid-3" style="margin-top:18px"><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Questions</div></div><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Total marks</div></div><div class="stat-card" style="padding:0"><div class="stat-value">10</div><div class="stat-label">Per module</div></div></div><div class="field" style="margin-top:17px;max-width:220px"><label>Optional time limit</label><select id="mock-timer"><option value="0">No timer</option><option value="30">30 minutes</option><option value="45" selected>45 minutes</option><option value="60">60 minutes</option></select></div><button class="btn" style="margin-top:12px" data-action="start-mock">Start 40-mark mock →</button></div><div class="card card-pad"><h2 class="section-heading">Paper blueprint</h2><p class="section-sub">Equal coverage across the four syllabus modules.</p><div class="activity-list" style="margin-top:17px">${perModule}</div></div></div>
-      <div class="notice" style="margin-top:16px">${last?`Your latest mock: <strong>${last.score}/40 (${last.percentage}%)</strong> on ${fmtDate(last.completedAt)}. Best scores are preserved when you replay.`:'No mock attempt yet. Your result will appear here after you submit your first paper.'} Each new mock draws a fresh balanced question set from the current bank.</div>`;
+      <div class="grid grid-2"><div class="card card-pad"><div class="eyebrow">FINAL QUEST</div><h2 class="page-title" style="font-size:30px">40 questions.<br>40 marks.</h2><p class="page-description">Every new mock contains 40 distinct questions (10 per module). Unseen questions are prioritized until each module’s unused pool runs low. You can review the answer sheet before submitting.</p><div class="grid grid-3" style="margin-top:18px"><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Questions</div></div><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Total marks</div></div><div class="stat-card" style="padding:0"><div class="stat-value">10</div><div class="stat-label">Per module</div></div></div><div class="field" style="margin-top:17px;max-width:220px"><label>Optional time limit</label><select id="mock-timer"><option value="0">No timer</option><option value="30">30 minutes</option><option value="45" selected>45 minutes</option><option value="60">60 minutes</option></select></div><button class="btn" style="margin-top:12px" data-action="start-mock">Start 40-mark mock →</button></div><div class="card card-pad"><h2 class="section-heading">Paper blueprint</h2><p class="section-sub">Equal coverage across the four syllabus modules.</p><div class="activity-list" style="margin-top:17px">${perModule}</div></div></div>
+      <div class="notice" style="margin-top:16px">${last?`Your latest mock: <strong>${last.score}/40 (${last.percentage}%)</strong> on ${fmtDate(last.completedAt)}. Best scores are preserved when you replay.`:'No mock attempt yet. Your result will appear here after you submit your first paper.'} New mocks prioritize questions you have not previously seen in mock exams. Replays intentionally revisit a previous set; retired duplicates are replaced.</div>`;
   }
 
   function renderHistory(){
@@ -294,13 +322,14 @@
 
   function beginBattle(kind,opts={}){
     let qs=[];
-    if(opts.questionIds){qs=opts.questionIds.map(qById).filter(Boolean);}
+    if(kind==='mock'){qs=selection.selectMock(questions,modules.map(m=>m.id),mockHistoryIds(),aliases,opts.questionIds||[]);}
+    else if(opts.questionIds){qs=uniqueQuestions(opts.questionIds.map(freshQuestion).filter(Boolean));}
     else if(kind==='topic'){qs=questions.filter(q=>q.topicId===opts.topicId);}
     else if(kind==='boss'){qs=shuffle(questions.filter(q=>q.moduleId===opts.moduleId)).slice(0,10);}
-    else if(kind==='mock'){qs=modules.flatMap(m=>shuffle(questions.filter(q=>q.moduleId===m.id)).slice(0,10));qs=shuffle(qs).slice(0,40);}
     else if(kind==='mistakes'){qs=(opts.questionIds||[]).map(qById).filter(Boolean);}
     else if(kind==='practice'){qs=opts.questionIds?opts.questionIds.map(qById).filter(Boolean):shuffle(filterQuestions(opts.filters||practiceForm)).slice(0,Number(opts.count||20));}
-    qs=shuffle(qs);
+    qs=shuffle(uniqueQuestions(qs));
+    if(kind==='mock'&&qs.length!==40){toast('A complete 40-question paper could not be built.','error');return;}
     if(!qs.length){toast('No questions available for this battle.','error');return;}
     const m=opts.moduleId?byModule(opts.moduleId):opts.topicId?byModule(byTopic(opts.topicId)?.moduleId):null;
     const t=opts.topicId?byTopic(opts.topicId):null;
@@ -353,6 +382,11 @@
     if(a==='submit-battle')return submitBattle();if(a==='replay-attempt')return retryAttempt(el.dataset.attempt,false);if(a==='retry-wrong')return retryAttempt(el.dataset.attempt,true);if(a==='retry-mistakes'){const ids=latestMistakes().map(x=>x.question.id);return beginBattle('mistakes',{questionIds:ids,label:'Mistake Review Battle'});}if(a==='open-result')return go(`/result/${el.dataset.attempt}`);
     if(a==='start-practice'){const filters={module:$('#practice-module')?.value||'all',topic:$('#practice-topic')?.value||'all',difficulty:$('#practice-difficulty')?.value||'all',type:$('#practice-type')?.value||'all',query:$('#practice-query')?.value||''};practiceForm={...practiceForm,...filters,count:$('#practice-count')?.value||'20'};const qs=shuffle(filterQuestions(practiceForm)).slice(0,Number(practiceForm.count));return beginBattle('practice',{questionIds:qs.map(q=>q.id),label:`Practice Arena · ${qs.length} questions`});}
     if(a==='clear-practice'){practiceForm={module:'all',topic:'all',difficulty:'all',type:'all',count:'20',query:''};render();return;}
+    if(a==='bank-search'){readBankFilters();bankPage=0;render();return;}
+    if(a==='bank-clear'){bankForm={module:'all',topic:'all',difficulty:'all',type:'all',query:''};bankPage=0;render();return;}
+    if(a==='bank-prev'||a==='bank-next'){bankPage+=a==='bank-next'?1:-1;render();return;}
+    if(a==='bank-practice'){readBankFilters();const qs=shuffle(filterQuestions(bankForm)).slice(0,40);return beginBattle('practice',{questionIds:qs.map(q=>q.id),label:'Question Bank · '+qs.length+' questions'});}
+    if(a==='bank-one')return beginBattle('practice',{questionIds:[el.dataset.question],label:'Question Bank · single question'});
     if(a==='start-mock')return beginBattle('mock',{timeLimitSeconds:Number($('#mock-timer')?.value||0)*60});
     if(a==='toggle-paper-form'){paperFormOpen=!paperFormOpen;render();return;}
     if(a==='save-paper-question'){
@@ -363,6 +397,7 @@
   });
 
   document.addEventListener('change',e=>{
+    if(['bank-module','bank-topic','bank-difficulty','bank-type'].includes(e.target.id)){readBankFilters();if(e.target.id==='bank-module')bankForm.topic='all';bankPage=0;render();return;}
     if(e.target.id==='paper-upload'){
       const file=e.target.files?.[0];if(!file)return;
       const allowedType=file.type==='application/pdf'||file.type.startsWith('image/');
@@ -398,6 +433,7 @@
     }
   });
   document.addEventListener('input',e=>{if(e.target.id==='practice-query')practiceForm.query=e.target.value;});
+  document.addEventListener('keydown',e=>{if(e.target.id==='bank-query'&&e.key==='Enter'){e.preventDefault();readBankFilters();bankPage=0;render();}});
   window.addEventListener('hashchange',render);
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.
