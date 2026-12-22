@@ -39,6 +39,8 @@
         <button class="nav-item" data-route="/practice"><span class="nav-ico">⚡</span><span>Practice Arena</span></button>
         <button class="nav-item" data-route="/bank"><span class="nav-ico">▤</span><span>Question Bank</span><span class="nav-count">282</span></button>
         <button class="nav-item" data-route="/mock"><span class="nav-ico">▤</span><span>Final Mock Exam</span></button>
+        <button class="nav-item" data-route="/leaderboards"><span class="nav-ico">🏆</span><span>Leaderboards</span></button>
+        <button class="nav-item" data-route="/admin" id="admin-nav" hidden><span class="nav-ico">◇</span><span>Administration</span></button>
         <p class="nav-label nav-label-spaced">REVIEW</p>
         <button class="nav-item" data-route="/history"><span class="nav-ico">◷</span><span>Battle History</span></button>
         <button class="nav-item" data-route="/mistakes"><span class="nav-ico">◎</span><span>Mistake Review</span></button>
@@ -62,7 +64,7 @@
           <div class="breadcrumbs" id="breadcrumbs"><span>2025CSET202</span><i>/</i><strong>Overview</strong></div>
         </div>
         <div class="topbar-right">
-          <span class="save-status"><span class="online-dot"></span> Saved locally</span>
+          <span class="save-status"><span class="online-dot"></span> <span id="cloud-status">Local only</span></span><button class="btn secondary small" id="account-button" data-action="account-open">Choose account</button>
           <button class="icon-button" data-action="theme-toggle" title="Toggle theme" aria-label="Toggle theme">◐</button>
           <div class="avatar">SQ</div>
         </div>
@@ -71,6 +73,7 @@
       <footer class="app-footer"><span>SYLLABUS QUEST</span><span>2025CSET202 · Engineering Reports and Research Publishing</span><span>Built for your 40/40 goal</span></footer>
     </main>
   </div>
+  <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-title"><div id="account-dialog-content"></div></dialog>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
   <script defer src="/assets/app.js"></script>
   

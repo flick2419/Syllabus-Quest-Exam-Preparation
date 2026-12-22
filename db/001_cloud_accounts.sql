@@ -1,0 +1,9 @@
+-- Syllabus Quest cloud accounts. Applied to Neon production on initial provisioning.
+CREATE SCHEMA IF NOT EXISTS sq;
+CREATE TABLE IF NOT EXISTS sq.users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), public_id text NOT NULL UNIQUE DEFAULT ('SQ-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,12))), username text UNIQUE, display_name text NOT NULL CHECK (char_length(display_name) BETWEEN 2 AND 40), password_hash text, role text NOT NULL DEFAULT 'student' CHECK (role IN ('student','admin')), public_name boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now(), CHECK ((username IS NULL) = (password_hash IS NULL)));
+CREATE TABLE IF NOT EXISTS sq.sessions (token_hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES sq.users(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS sq_sessions_user ON sq.sessions(user_id);
+CREATE TABLE IF NOT EXISTS sq.progress (user_id uuid PRIMARY KEY REFERENCES sq.users(id) ON DELETE CASCADE, state jsonb NOT NULL DEFAULT '{}'::jsonb, completed_count integer NOT NULL DEFAULT 0 CHECK (completed_count BETWEEN 0 AND 41), revision bigint NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now(), first_completed_at timestamptz, imported_history boolean NOT NULL DEFAULT false);
+CREATE INDEX IF NOT EXISTS sq_completion_order ON sq.progress(first_completed_at,user_id) WHERE first_completed_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS sq.rate_limits (bucket text PRIMARY KEY, window_start timestamptz NOT NULL, hits integer NOT NULL CHECK(hits>0));
+CREATE TABLE IF NOT EXISTS sq.audit_log (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor_id uuid REFERENCES sq.users(id), action text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

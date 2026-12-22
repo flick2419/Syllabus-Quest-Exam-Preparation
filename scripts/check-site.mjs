@@ -60,3 +60,14 @@ if(replay.some(q=>!first.some(x=>x.id===q.id)))throw new Error('Replay did not p
 if(!html.includes('/assets/question-selection.js')||!html.includes('data-route="/bank"')||!app.includes('renderQuestionBank()'))throw new Error('Question bank navigation or selection asset missing');
 console.log('Syllabus Quest checks passed: '+topics.length+' topics, '+data.questions.length+' unique active questions, balanced mock and replay tests, syntax, CSP and security headers.');
 
+
+const api=readFileSync('api/sq.js','utf8');
+const apiSyntax=spawnSync(process.execPath,['--check','api/sq.js'],{encoding:'utf8'});
+if(apiSyntax.status!==0)throw new Error(apiSyntax.stderr);
+if(!html.includes('id="account-dialog"')||!html.includes('data-route="/leaderboards"')||!app.includes('requestCloud('))throw new Error('Cloud navigation missing');
+if(!api.includes('HttpOnly; SameSite=Strict')||!api.includes('timingSafeEqual')||!api.includes('FOR UPDATE')||!api.includes("user.role!=='admin'"))throw new Error('Required cloud security controls missing');
+for(const file of ['index.html','assets/app.js','assets/data.js','assets/question-selection.js','assets/styles.css']){
+ const source=readFileSync(file,'utf8');
+ if(/postgres(?:ql)?:\/\/[^\s"'<>]+:[^\s"'<>]+@|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:sk_live_|sk-proj-|ghp_|github_pat_)[A-Za-z0-9_-]{16,}/i.test(source))throw new Error('Potential embedded secret in '+file);
+}
+console.log('Cloud account and leaderboard syntax, navigation, and targeted browser-asset secret checks passed.');

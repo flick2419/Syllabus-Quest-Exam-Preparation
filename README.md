@@ -32,7 +32,7 @@ The current question bank contains 282 distinct active questions, including 45 f
 
 ## Stack and structure
 
-Dependency-free HTML, CSS and JavaScript. No build step, package manager, API key, backend or environment variable is required.
+HTML, CSS and JavaScript frontend with a Vercel Node.js API and Neon PostgreSQL. The backend uses the pinned node-postgres driver. DATABASE_URL is a sensitive server-only Vercel environment variable. Never include it in public assets.
 
 ```text
 index.html
@@ -60,14 +60,24 @@ Connect this GitHub repository, set production branch to `main`, Framework Prese
 
 ## Privacy
 
-Study data is stored in browser `localStorage`, not synced between devices. Export a backup before clearing browser data. The paper picker records metadata only; it does not upload PDFs/images or perform OCR. Do not commit exam papers, personal notes, progress backups, credentials or `.env` files.
+Study progress is stored in account-scoped browser localStorage and synced to Neon for authenticated guest and registered sessions. Existing local data is imported only with explicit permission. Passwords are hashed using scrypt; sessions use secure HttpOnly cookies. Paper tags and active unfinished battles stay local. Admin access is restricted to server-assigned roles and logged. Public leaderboard names are opt-in; rank is by first server receipt of 41 completed lessons. Imported progress is marked, and the board is learner-reported, not an anti-cheat system. Export a backup before clearing browser data. The paper picker records metadata only; it does not upload PDFs/images or perform OCR. Do not commit exam papers, personal notes, progress backups, credentials or `.env` files.
 
 ## Security
 
-The app has no secrets or environment variables. `.gitignore` excludes env files, private keys, Vercel state, dependencies, build output, logs and local backups. `vercel.json` configures CSP and browser security headers. Scripts are served as same-origin files. Imported progress is validated before use. GitHub Actions checks use read-only permissions and full-SHA-pinned actions; Dependabot checks workflow actions weekly.
+The app has no secrets in browser assets or GitHub. DATABASE_URL is server-only and the runtime DB role is not a database administrator. `.gitignore` excludes env files, private keys, Vercel state, dependencies, build output, logs and local backups. `vercel.json` configures CSP and browser security headers. Scripts are served as same-origin files. Imported progress is validated before use. GitHub Actions checks use read-only permissions and full-SHA-pinned actions; Dependabot checks workflow actions weekly.
 
 See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Security controls reduce risk but cannot guarantee vulnerability-free software.
 
 ## Content and licensing
 
 AI-generated practice is not official exam material. No open-source licence is granted by this repository; ask the owner before redistributing the application or study content.
+
+## Cloud accounts and administration
+
+- A welcome popup appears on each load. Resume an existing browser session, enter a guest name, register or sign in using username/account ID plus password.
+- Guests can upgrade the same account without losing progress; named users can sign in on other devices.
+- The public Leaderboards tab orders all finishers by the first server-recorded 41/41 lesson completion. It does not verify learning or exam integrity.
+- Existing browser study records are imported only when the learner explicitly chooses to transfer them. Paper records and in-progress battles remain local.
+- Admin access is assigned out of band to a confirmed registered account via Neon SQL by the owner. No default admin credentials, no public self-promotion endpoint. Admin pages never display password hashes or session tokens.
+- Password recovery is not yet available. Keep passwords safe. Guest access depends on the current cookie; use a registered account for recovery on another device.
+- `db/001_cloud_accounts.sql` defines the database schema; `api/sq.js` is the server API. Local static preview cannot perform cloud operations. Production credentials are scoped to production; use an isolated Neon branch and separate credentials for development.
