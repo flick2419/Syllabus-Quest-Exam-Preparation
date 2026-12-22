@@ -74,7 +74,7 @@ AI-generated practice is not official exam material. No open-source licence is g
 
 ## Cloud accounts and administration
 
-- A welcome popup appears on each load. Resume an existing browser session, enter a guest name, register or sign in using username/account ID plus password.
+- On startup, the app checks its secure session before showing a welcome popup. Valid guest and registered sessions resume automatically without a popup; new or signed-out users can enter a guest name, register, or sign in. Account options remain available via the account button. A failed session check offers retry or explicit offline mode, rather than assuming the user is signed out.
 - Guests can upgrade the same account without losing progress; named users can sign in on other devices.
 - The public Leaderboards tab orders all finishers by the first server-recorded 41/41 lesson completion. It does not verify learning or exam integrity.
 - Existing browser study records are imported only when the learner explicitly chooses to transfer them. Paper records and in-progress battles remain local.
