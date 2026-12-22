@@ -77,7 +77,7 @@ const {createRequire}=await import('node:module');
 const {Buffer}=await import('node:buffer');
 const require=createRequire(import.meta.url);
 const serverContext={require:n=>n==='pg'?{Pool:class{}}:require(n),module:{exports:{}},process,Buffer,URL,console};
-runInNewContext(api+'\nmodule.exports.test={normalizeState,mergeState,passwordHash,verifyPassword,originAllowed};',serverContext);
+runInNewContext(api+'\nmodule.exports.test={normalizeState,mergeState,passwordHash,verifyPassword,originAllowed,validIp,requestIp,tokenCookie};',serverContext);
 const server=serverContext.module.exports.test;
 const q=data.questions[0],topic=topics[0];
 const incoming=server.normalizeState({lessons:{[topic.id]:{completed:true},fake:{completed:true}},lessonPositions:{[topic.id]:999},attempts:[{id:'check-attempt',kind:'practice',score:999,answers:[{questionId:q.id,selected:q.correct,correct:false},{questionId:q.id,selected:[]},{questionId:'fake',selected:[0]}]}]});
@@ -119,3 +119,45 @@ assert(failed.events.includes('retry')&&!failed.events.includes('popup')&&!faile
 assert(app.indexOf('if(checkingSession){updateSidebar')<app.indexOf("if(!account&&!offlineMode&&p[0]!=='leaderboards')"),'Route rendering may open popup before session check');
 assert(app.includes("if(a==='account-open'&&!checkingSession)return showAccount"),'Voluntary account popup unavailable');
 console.log('Session startup checks passed: existing guests and registered users resume silently, new users receive welcome, failed checks offer retry.');
+
+/* Continuous bank and notes runs, rendered review affordances, and stale-cache reset behavior. */
+assert(data.questions.length===282&&data.questions.filter(q=>q.sourceKind==='notes').length===45,'Unexpected bank/source count');
+assert(!html.includes('data-route="/practice"')&&html.includes('data-route="/notes"'),'Practice Arena removal or notes navigation missing');
+const elements=new Map();
+const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textContent:'',hidden:false,open:false,classList:{add(){},remove(){},toggle(){}},appendChild(){},remove(){},close(){this.open=false;}});return elements.get(key);};
+const cache=new Map();
+const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
+const clientSource=app.slice(0,app.indexOf("  document.addEventListener('click'"))+
+  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderAdmin,activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
+runInNewContext(clientSource,clientContext);
+const client=clientContext.test;
+client.setOffline();
+assert((client.renderNotes().match(/class="card bank-card"/g)||[]).length===45,'Notes tab did not render exactly 45 source questions');
+client.beginBattle('notes',{label:'Notes run'});
+assert(client.state().activeBattle.questionIds.length===45&&client.state().activeBattle.questionIds.every(id=>data.questions.find(q=>q.id===id).sourceKind==='notes'),'Notes run included AI or missing questions');
+client.beginBattle('bank',{label:'Full bank'});
+let battle=client.state().activeBattle;
+assert(battle.questionIds.length===282&&new Set(battle.questionIds).size===282,'Continuous bank run must contain every distinct question');
+assert(!battle.timeLimitSeconds,'Bank run must be untimed');
+for(let i=0;i<battle.questionIds.length;i++){battle.current=i;const question=data.questions.find(q=>q.id===battle.questionIds[i]);battle.answers[question.id]=i===0?[]:question.correct;const rendered=client.renderBattle();assert(rendered.includes(`${i+1} / 282`),'Incorrect run progress');assert(rendered.includes(i===281?'Finish run':'Next →'),'Run navigation missing');}
+client.submitBattle(true);
+assert(client.state().attempts[0].total===282&&client.state().attempts[0].score===281,'Full run submission lost answers');
+assert(client.renderResult(client.state().attempts[0].id).includes('go-mistakes'),'Result missing direct review CTA');
+const bankAttempt=server.normalizeState({lessons:{},attempts:[client.state().attempts[0]]}).attempts[0];
+assert(bankAttempt.total===282&&bankAttempt.kind==='bank','Cloud sync dropped full run');
+client.setAccount({id:'SQ-TEST',username:'admin_test',admin:true,generation:0});
+client.setAdmin({public_id:'SQ-LEARNER',username:'learner',display_name:'Learner',role:'student',last_ip:'192.0.2.1',completed_count:0,attempts:0,last_seen_at:new Date().toISOString()});
+const adminHtml=client.renderAdmin();
+for(const marker of ['@learner','admin-reset','admin-delete','admin-ban'])assert(adminHtml.includes(marker),'Admin panel missing '+marker);
+assert(api.includes('user.role!==\'admin\'')&&api.includes("victim.role==='admin'")&&api.includes('progress_generation=progress_generation+1'),'Moderation safeguards absent');
+assert(api.includes('pg_advisory_xact_lock')&&api.includes('verifyPassword(p,owner.password_hash)'),'Browser ownership checks absent');
+console.log('Continuous 282-question run, 45 notes-only questions, run rendering/submission, cloud persistence, review and admin controls passed.');
+
+assert(server.validIp('192.0.2.12')==='192.0.2.12'&&server.validIp('2001:db8::1')==='2001:db8::1','Valid IP rejected');
+assert(server.validIp('192.0.2.0/24')===null&&server.validIp('192.0.2.1, 192.0.2.2')===null,'Invalid or ambiguous IP accepted');
+assert(server.requestIp({headers:{'x-forwarded-for':'192.0.2.1'}})===null,'Untrusted forwarding header used');
+assert(server.requestIp({headers:{'x-vercel-forwarded-for':'192.0.2.2'}})==='192.0.2.2','Trusted forwarding header ignored');
+const token='a'.repeat(64);
+assert(server.tokenCookie({headers:{cookie:'x=y; __Host-sq_browser='+token}},'__Host-sq_browser')===token,'Browser cookie failed to parse');
+assert(server.tokenCookie({headers:{cookie:'__Host-sq_browser=invalid'}},'__Host-sq_browser')===null,'Invalid browser credential accepted');
+console.log('IP and browser-token validation passed.');
