@@ -71,3 +71,23 @@ for(const file of ['index.html','assets/app.js','assets/data.js','assets/questio
  if(/postgres(?:ql)?:\/\/[^\s"'<>]+:[^\s"'<>]+@|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:sk_live_|sk-proj-|ghp_|github_pat_)[A-Za-z0-9_-]{16,}/i.test(source))throw new Error('Potential embedded secret in '+file);
 }
 console.log('Cloud account and leaderboard syntax, navigation, and targeted browser-asset secret checks passed.');
+
+const assert=(ok,msg)=>{if(!ok)throw new Error(msg);};
+const {createRequire}=await import('node:module');
+const {Buffer}=await import('node:buffer');
+const require=createRequire(import.meta.url);
+const serverContext={require:n=>n==='pg'?{Pool:class{}}:require(n),module:{exports:{}},process,Buffer,URL,console};
+runInNewContext(api+'\nmodule.exports.test={normalizeState,mergeState,passwordHash,verifyPassword,originAllowed};',serverContext);
+const server=serverContext.module.exports.test;
+const q=data.questions[0],topic=topics[0];
+const incoming=server.normalizeState({lessons:{[topic.id]:{completed:true},fake:{completed:true}},lessonPositions:{[topic.id]:999},attempts:[{id:'check-attempt',kind:'practice',score:999,answers:[{questionId:q.id,selected:q.correct,correct:false},{questionId:q.id,selected:[]},{questionId:'fake',selected:[0]}]}]});
+assert(Object.keys(incoming.lessons).length===1,'Unknown lesson accepted');
+assert(incoming.attempts.length===1&&incoming.attempts[0].score===1&&incoming.attempts[0].total===1,'Answer validation or scoring failed');
+assert(incoming.lessonPositions[topic.id]===topic.slides.length-1,'Slide position not bounded');
+assert(server.mergeState(incoming,incoming).attempts.length===1,'Repeated history sync created duplicate attempts');
+const hash=await server.passwordHash('test-password-not-a-credential');
+assert(await server.verifyPassword('test-password-not-a-credential',hash),'Password round trip failed');
+assert(!await server.verifyPassword('wrong-password',hash),'Incorrect password accepted');
+assert(server.originAllowed({headers:{origin:'https://example.test',host:'example.test'}}),'Valid origin rejected');
+assert(!server.originAllowed({headers:{origin:'https://other.test',host:'example.test'}}),'Cross-origin request accepted');
+console.log('Cloud validation, deduplication, score recomputation, password hashing and origin checks passed.');

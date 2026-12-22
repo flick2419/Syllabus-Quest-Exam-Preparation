@@ -162,7 +162,7 @@
   }
 
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
-  let account=null, sessionData=null, accountBusy=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
+  let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
   let leaderboardRows=null, leaderboardOffset=0, leaderboardError='', adminRows=null, adminOffset=0, adminError='', adminDetail=null, adminSearch='';
   const accountStorage=id=>STORAGE_KEY+':account:'+id;
   let storageKey=STORAGE_KEY;
@@ -194,7 +194,7 @@
     r.papers=local?.papers||[];r.paperQuestions=local?.paperQuestions||[];r.activeBattle=local?.activeBattle||null;r.theme=local?.theme==='dark'?'dark':r.theme;
     return r;
   }
-  function saveLocal(){try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{toast('Could not save: device storage may be full.','error');}}
+  function saveLocal(){if(!account&&!offlineMode)return;try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{toast('Could not save: device storage may be full.','error');}}
   let lastCloudFingerprint='';
   function scheduleCloud(){
     if(!account)return;
@@ -211,8 +211,8 @@
       try{
         const result=await requestCloud('sync',{accountId,state:payload,imported:wasImported});
         if(epoch!==accountEpoch)return;
-        state=mergeLocal(result.progress.state,state);state.attempts.forEach(setBest);saveLocal();
-        lastCloudFingerprint=fingerprint;importedPending=false;
+        state=mergeLocal(result.progress.state,state);state.attempts.forEach(setBest);importedPending=false;state._cloudImportedPending=false;saveLocal();
+        lastCloudFingerprint=fingerprint;
         cloudStatus='Cloud saved';updateAccountChrome();
         if(JSON.stringify(cloudPayload(state))!==fingerprint){cloudPending=true;}
         if(route().parts[0]==='leaderboards')loadLeaderboard(leaderboardOffset);
@@ -222,20 +222,20 @@
     return cloudInFlight;
   }
   function activateAccount(result,importSource=null,markImported=false){
-    accountEpoch++;account=result.user;sessionData=result;storageKey=accountStorage(account.id);
+    accountEpoch++;clearTimeout(cloudTimer);offlineMode=false;account=result.user;sessionData=result;storageKey=accountStorage(account.id);
     const local=readCache(storageKey);
     state=mergeLocal(result.progress?.state,local,importSource);state.attempts.forEach(setBest);
-    if(importSource&&markImported)importedPending=true;
+    importedPending=!!(importSource&&markImported)||local?._cloudImportedPending===true;state._cloudImportedPending=importedPending;
     lastCloudFingerprint='';cloudPending=true;cloudStatus='Sync pending';saveLocal();updateAccountChrome();
     const dialog=$('#account-dialog');if(dialog.open)dialog.close();render();scheduleCloud();
   }
   function accountNotice(){return 'Study history is stored on our server and may be viewed by authorized administrators. Completion order uses the time our server first records all 41 lessons complete. Choose whether your display name appears publicly.';}
   function showAccount(mode='welcome',message=''){
-    const d=$('#account-dialog'),content=$('#account-dialog-content');
+    const d=$('#account-dialog'),content=$('#account-dialog-content');d.dataset.mode=mode;
     const saved=sessionData?.user;
     const currentId=account?.id||saved?.id;
     const legacy=!currentId?readCache(STORAGE_KEY):null;
-    const offerImport=hasProgress(legacy)||hasProgress(state)&&!!currentId;
+    const offerImport=hasProgress(legacy)||!!currentId&&(hasProgress(state)||hasProgress(readCache(accountStorage(currentId)))||hasProgress(sessionData?.progress?.state));
     const importCheck=offerImport?'<label class="account-check"><input type="checkbox" id="account-import"> Import study progress from this browser into the account (only if it is yours)</label>':'';
     const publicCheck='<label class="account-check"><input type="checkbox" id="account-public"> Display my chosen name on the public leaderboard (otherwise shown as Private learner)</label>';
     const form=mode==='guest'?'<label for="account-name">Guest username / display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname" placeholder="e.g. StudyNinja">':
@@ -256,8 +256,8 @@
   }
   async function initAccount(){
     updateAccountChrome();showAccount('welcome','');
-    try{sessionData=await requestCloud('session');if(!accountBusy&&!account&&$('#account-dialog').open)showAccount('welcome');}
-    catch(e){if(!accountBusy&&!account&&$('#account-dialog').open)showAccount('welcome',e.message);}
+    try{const result=await requestCloud('session');if(!accountBusy&&!account){sessionData=result;if($('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome');}}
+    catch(e){if(!accountBusy&&!account&&$('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome',e.message);}
   }
   async function submitAccount(e){
     e.preventDefault();if(accountBusy)return;accountBusy=true;const f=e.target,mode=f.dataset.mode;
@@ -281,7 +281,7 @@
     try{
       if(account){await flushCloud();if(cloudPending&&!confirm('Some progress has not synced. Keep it locally and sign out?'))return;}
       const current=account||sessionData?.user;if(current)await requestCloud('logout',{accountId:current.id});
-      clearTimeout(cloudTimer);accountEpoch++;account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
+      clearTimeout(cloudTimer);accountEpoch++;offlineMode=false;account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
     }catch(e){toast(e.message,'error');}finally{accountBusy=false;}
   }
   function renderLeaderboard(){
@@ -313,6 +313,7 @@
 
   function render(){
     const r=route(); const p=r.parts; let content=''; let active='/dashboard'; let crumb='Overview';
+    if(!account&&!offlineMode&&p[0]!=='leaderboards'){updateSidebar('');setTopbar('','Welcome');$('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;}
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
     else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
     else if(p[0]==='module'){active=`/module/${p[1]}`;const m=byModule(p[1]);crumb=m?`Module ${m.roman}`:'Module';content=m?renderModule(m):emptyState('◇','Module not found','Choose a module from the campaign map.',btn('Open campaign','go-campaign'));}
@@ -523,7 +524,7 @@
     if(a==='account-back')return showAccount('welcome');
     if(a==='account-resume'){if(account){$('#account-dialog').close();return;}if(sessionData?.user)return activateAccount(sessionData);}
     if(a==='account-logout')return logoutAccount();
-    if(a==='account-offline'){if(account){$('#account-dialog').close();return;}storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';$('#account-dialog').close();updateAccountChrome();render();return;}
+    if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';$('#account-dialog').close();updateAccountChrome();render();return;}
     if(a==='account-public-leaderboard'){$('#account-dialog').close();go('/leaderboards');loadLeaderboard(0);return;}
     if(a==='leaderboard-refresh')return loadLeaderboard(leaderboardOffset);
     if(a==='leaderboard-prev'||a==='leaderboard-next')return loadLeaderboard(leaderboardOffset+(a==='leaderboard-next'?50:-50));
@@ -605,6 +606,7 @@
   document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);});
   $('#account-dialog').addEventListener('cancel',e=>e.preventDefault());
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
+  window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open){cloudPending=true;flushCloud();}});
   window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards'&&leaderboardRows===null)loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.

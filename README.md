@@ -81,3 +81,5 @@ AI-generated practice is not official exam material. No open-source licence is g
 - Admin access is assigned out of band to a confirmed registered account via Neon SQL by the owner. No default admin credentials, no public self-promotion endpoint. Admin pages never display password hashes or session tokens.
 - Password recovery is not yet available. Keep passwords safe. Guest access depends on the current cookie; use a registered account for recovery on another device.
 - `db/001_cloud_accounts.sql` defines the database schema; `api/sq.js` is the server API. Local static preview cannot perform cloud operations. Production credentials are scoped to production; use an isolated Neon branch and separate credentials for development.
+
+Development test infrastructure uses a separate Neon branch, with a branch-scoped preview database connection. Production progress is not used for testing.

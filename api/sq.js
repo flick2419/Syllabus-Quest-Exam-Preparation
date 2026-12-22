@@ -53,8 +53,8 @@ async function limit(key,max,seconds){
 function username(v){const s=bounded(v,100).toLowerCase();if(!/^[a-z0-9_]{3,30}$/.test(s))throw fail(400,'Username must contain 3–30 letters, numbers or underscores.');return s;}
 function displayName(v){const s=bounded(v,100).normalize('NFKC');if(s.length<2||s.length>40||!/^[\p{L}\p{N} _.'-]+$/u.test(s))throw fail(400,'Enter a 2–40 character display name (letters, numbers, spaces or simple punctuation).');return s;}
 function password(v,signup=false){if(typeof v!=='string'||Buffer.byteLength(v)>128||v.length<(signup?12:1))throw fail(400,signup?'Use a password of at least 12 characters, at most 128 bytes.':'Enter your password.');return v;}
-async function passwordHash(p){const salt=randomBytes(16);const out=await derive(p,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});return salt.toString('hex')+':'+out.toString('hex');}
-async function verifyPassword(p,stored){const m=typeof stored==='string'&&stored.match(/^([a-f0-9]{32}):([a-f0-9]{128})$/);const salt=m?Buffer.from(m[1],'hex'):Buffer.alloc(16);const actual=await derive(p,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});return !!m&&timingSafeEqual(actual,Buffer.from(m[2],'hex'));}
+async function passwordHash(p){const salt=randomBytes(16);const out=await derive(p,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return salt.toString('hex')+':'+out.toString('hex');}
+async function verifyPassword(p,stored){const m=typeof stored==='string'&&stored.match(/^([a-f0-9]{32}):([a-f0-9]{128})$/);const salt=m?Buffer.from(m[1],'hex'):Buffer.alloc(16);const actual=await derive(p,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return !!m&&timingSafeEqual(actual,Buffer.from(m[2],'hex'));}
 function normalizeState(input){
  if(!record(input))throw fail(400,'Invalid study progress.');
  const lessons={},lessonPositions={},attempts=[];
@@ -113,7 +113,7 @@ module.exports=async function handler(req,res){
   if(!originAllowed(req)||!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))throw fail(403,'Same-origin JSON requests only.');
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
   if(Buffer.byteLength(raw)>2000000)throw fail(413,'Request too large. Export a local backup.');
-  const b=JSON.parse(raw);if(!record(b))throw fail(400,'Invalid request.');
+  let b;try{b=JSON.parse(raw);}catch{throw fail(400,'Invalid JSON request.');}if(!record(b))throw fail(400,'Invalid request.');
   const action=b.action,ip=bounded(req.headers['x-vercel-forwarded-for']||req.headers['x-real-ip']||'unknown',200);
   if(action==='leaderboard'){
    await limit('leaderboard:'+ip,120,60);
