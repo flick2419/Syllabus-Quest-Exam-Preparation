@@ -32,6 +32,22 @@
           "value": "same-origin"
         }
       ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, private"
+        }
+      ]
     }
-  ]
+  ],
+  "functions": {
+    "api/sq.js": {
+      "includeFiles": "assets/data.js",
+      "maxDuration": 30
+    }
+  },
+  "installCommand": "npm install --ignore-scripts --no-audit --no-fund"
 }

@@ -14,7 +14,7 @@
     try{ const raw=localStorage.getItem(STORAGE_KEY); if(!raw) return blankState(); const parsed=JSON.parse(raw); return {...blankState(),...parsed,lessons:parsed.lessons||{},lessonPositions:parsed.lessonPositions||{},attempts:parsed.attempts||[],best:parsed.best||{},papers:parsed.papers||[],paperQuestions:parsed.paperQuestions||[]}; }
     catch(e){ console.warn('Could not load saved progress',e); return blankState(); }
   }
-  let state=loadState();
+  let state=blankState();
   let practiceForm={module:'all',topic:'all',difficulty:'all',type:'all',count:'20',query:''};
   let bankForm={module:'all',topic:'all',difficulty:'all',type:'all',query:''};
   let bankPage=0;
@@ -128,7 +128,7 @@
   }
 
   const moduleTopicLabel=id=>{const t=byTopic(id);return t?`Module ${t.moduleRoman} · ${t.title}`:'Course practice';};
-  function save(){ try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){toast('Could not save: device storage may be full.','error');} }
+  function save(){saveLocal();scheduleCloud();}
   function toast(message,type=''){ const root=$('#toast-root'); const el=document.createElement('div'); el.className=`toast ${type}`; el.textContent=message; root.appendChild(el); setTimeout(()=>el.remove(),2800); }
   function route(){ const raw=location.hash.replace(/^#/,'')||'/dashboard'; const [path,query='']=raw.split('?'); return {path,query:new URLSearchParams(query),parts:path.split('/').filter(Boolean)}; }
   function go(path){ location.hash=path.startsWith('/')?path:`/${path}`; closeSidebar(); }
@@ -160,8 +160,160 @@
   function setTopbar(name,crumb='Overview'){
     $('#breadcrumbs').innerHTML=`<span>2025CSET202</span><i>/</i><strong>${escapeHTML(crumb)}</strong>`;
   }
+
+  // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
+  let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
+  let leaderboardRows=null, leaderboardOffset=0, leaderboardError='', adminRows=null, adminOffset=0, adminError='', adminDetail=null, adminSearch='';
+  const accountStorage=id=>STORAGE_KEY+':account:'+id;
+  let storageKey=STORAGE_KEY;
+  const readCache=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
+  const hasProgress=v=>!!(v&&((v.attempts||[]).length||Object.keys(v.lessons||{}).length));
+  function cloudPayload(s){return {version:1,lessons:s.lessons||{},lessonPositions:s.lessonPositions||{},attempts:s.attempts||[],theme:s.theme};}
+  async function requestCloud(action,body={}){
+    const r=await fetch('/api/sq',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})});
+    let data;try{data=await r.json();}catch{throw new Error('Cloud service unavailable. Try again or continue offline.');}
+    if(!r.ok){const err=new Error(data.error||'Cloud request failed.');err.status=r.status;throw err;}return data;
+  }
+  function updateAccountChrome(){
+    const status=$('#cloud-status');if(status)status.textContent=cloudStatus;
+    const button=$('#account-button');if(button)button.textContent=account?account.name+' · '+(account.kind==='guest'?'Guest':'Account'):'Choose account';
+    const admin=$('#admin-nav');if(admin)admin.hidden=!account?.admin;
+  }
+  function mergeLocal(remote,local,extra=null){
+    const r=normalizeImportedState({...blankState(),...(remote||{}),version:1,attempts:remote?.attempts||[]});
+    const sources=[local,extra].filter(Boolean);
+    const attempts=new Map(r.attempts.map(a=>[a.id,a]));
+    for(const src of sources){
+      const n=normalizeImportedState({...blankState(),...src,version:1,attempts:Array.isArray(src.attempts)?src.attempts:[]});
+      for(const [k,v] of Object.entries(n.lessons))if(!r.lessons[k])r.lessons[k]=v;
+      r.lessonPositions={...r.lessonPositions,...n.lessonPositions};
+      for(const a of n.attempts)if(!attempts.has(a.id))attempts.set(a.id,a);
+    }
+    r.attempts=[...attempts.values()].sort((a,b)=>a.completedAt.localeCompare(b.completedAt));r.best={};r.xp=10*Object.keys(r.lessons).length+r.attempts.reduce((n,a)=>n+5+a.score,0);
+    // Paper tags and in-progress quiz answers remain private and device-local.
+    r.papers=local?.papers||[];r.paperQuestions=local?.paperQuestions||[];r.activeBattle=local?.activeBattle||null;r.theme=local?.theme==='dark'?'dark':r.theme;
+    return r;
+  }
+  function saveLocal(){if(!account&&!offlineMode)return;try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{toast('Could not save: device storage may be full.','error');}}
+  let lastCloudFingerprint='';
+  function scheduleCloud(){
+    if(!account)return;
+    const fingerprint=JSON.stringify(cloudPayload(state));
+    if(fingerprint===lastCloudFingerprint&&!importedPending)return;
+    cloudPending=true;cloudStatus='Sync pending';updateAccountChrome();clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>flushCloud(),1100);
+  }
+  async function flushCloud(){
+    if(!account||!cloudPending)return;
+    if(cloudInFlight)return cloudInFlight;
+    const epoch=accountEpoch,accountId=account.id,payload=cloudPayload(state),fingerprint=JSON.stringify(payload),wasImported=importedPending;
+    cloudPending=false;cloudStatus='Syncing…';updateAccountChrome();
+    cloudInFlight=(async()=>{
+      try{
+        const result=await requestCloud('sync',{accountId,state:payload,imported:wasImported});
+        if(epoch!==accountEpoch)return;
+        state=mergeLocal(result.progress.state,state);state.attempts.forEach(setBest);importedPending=false;state._cloudImportedPending=false;saveLocal();
+        lastCloudFingerprint=fingerprint;
+        cloudStatus='Cloud saved';updateAccountChrome();
+        if(JSON.stringify(cloudPayload(state))!==fingerprint){cloudPending=true;}
+        if(route().parts[0]==='leaderboards')loadLeaderboard(leaderboardOffset);
+      }catch(e){if(epoch===accountEpoch){cloudPending=true;cloudStatus='Sync unavailable · saved locally';updateAccountChrome();}}
+      finally{cloudInFlight=null;if(epoch===accountEpoch&&cloudPending&&cloudStatus==='Cloud saved'){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>flushCloud(),1200);}}
+    })();
+    return cloudInFlight;
+  }
+  function activateAccount(result,importSource=null,markImported=false){
+    accountEpoch++;clearTimeout(cloudTimer);offlineMode=false;account=result.user;sessionData=result;storageKey=accountStorage(account.id);
+    const local=readCache(storageKey);
+    state=mergeLocal(result.progress?.state,local,importSource);state.attempts.forEach(setBest);
+    importedPending=!!(importSource&&markImported)||local?._cloudImportedPending===true;state._cloudImportedPending=importedPending;
+    lastCloudFingerprint='';cloudPending=true;cloudStatus='Sync pending';saveLocal();updateAccountChrome();
+    const dialog=$('#account-dialog');if(dialog.open)dialog.close();render();scheduleCloud();
+  }
+  function accountNotice(){return 'Study history is stored on our server and may be viewed by authorized administrators. Completion order uses the time our server first records all 41 lessons complete. Choose whether your display name appears publicly.';}
+  function showAccount(mode='welcome',message=''){
+    const d=$('#account-dialog'),content=$('#account-dialog-content');d.dataset.mode=mode;
+    const saved=sessionData?.user;
+    const currentId=account?.id||saved?.id;
+    const legacy=!currentId?readCache(STORAGE_KEY):null;
+    const offerImport=hasProgress(legacy)||!!currentId&&(hasProgress(state)||hasProgress(readCache(accountStorage(currentId)))||hasProgress(sessionData?.progress?.state));
+    const importCheck=offerImport?'<label class="account-check"><input type="checkbox" id="account-import"> Import study progress from this browser into the account (only if it is yours)</label>':'';
+    const publicCheck='<label class="account-check"><input type="checkbox" id="account-public"> Display my chosen name on the public leaderboard (otherwise shown as Private learner)</label>';
+    const form=mode==='guest'?'<label for="account-name">Guest username / display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname" placeholder="e.g. StudyNinja">':
+      mode==='register'?'<label for="account-name">Display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname"><label for="account-username">Unique username</label><input id="account-username" name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" autocomplete="username"><label for="account-password">Password (12+ characters)</label><input id="account-password" name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><p class="tiny muted">Keep your password safe; password recovery is not yet available.</p>':
+      mode==='login'?'<label for="account-username">Username or account ID</label><input id="account-username" name="username" required maxlength="40" autocomplete="username"><label for="account-password">Password</label><input id="account-password" name="password" type="password" required maxlength="128" autocomplete="current-password">':'';
+    const resume=saved||account;
+    content.innerHTML='<div class="eyebrow">SYLLABUS QUEST · CLOUD ACCOUNTS</div><h2 id="account-title">'+(mode==='guest'?'Continue as guest':mode==='register'?'Create your account':mode==='login'?'Welcome back':'Choose how to study')+'</h2><p class="section-sub">'+(mode==='welcome'?'Keep your progress, study across devices and race to complete the syllabus.':escapeHTML(accountNotice()))+'</p>'+
+      '<p id="account-error" role="alert" class="account-error">'+escapeHTML(message)+'</p>'+
+      (mode==='welcome'?
+        (resume?'<button class="btn account-wide" data-action="account-resume">Continue as '+escapeHTML(resume.name)+'</button><p class="tiny muted">Account ID: '+escapeHTML(resume.id)+'</p>':'')+
+        '<button class="btn '+(resume?'secondary':'')+' account-wide" data-action="account-guest">Enter guest username</button><button class="btn secondary account-wide" data-action="account-login">Log in with username &amp; password</button><button class="btn secondary account-wide" data-action="account-register">'+(resume?.kind==='guest'?'Register this guest account':'Create a registered account')+'</button><button class="btn ghost account-wide" data-action="account-public-leaderboard">View public leaderboard</button>'+
+        '<p class="tiny muted">Guest access is tied to this browser session. Registered accounts work on other devices.</p>':
+        '<form id="account-form" data-mode="'+mode+'" class="account-form">'+form+(mode!=='login'?publicCheck:'')+importCheck+'<button type="submit" class="btn account-wide">'+(mode==='guest'?'Start as guest':mode==='register'?'Create account':'Sign in')+'</button><button type="button" class="btn ghost account-wide" data-action="account-back">Back</button></form>')+
+      '<p class="tiny muted">'+escapeHTML(accountNotice())+'</p>'+
+      (mode==='welcome'&&resume?'<button class="btn ghost account-wide" data-action="account-logout">Sign out of this browser</button>':'')+
+      (message?'<button class="btn ghost account-wide" data-action="account-offline">Continue offline (local only)</button>':'');
+    if(!d.open)d.showModal();
+  }
+  async function initAccount(){
+    updateAccountChrome();showAccount('welcome','');
+    try{const result=await requestCloud('session');if(!accountBusy&&!account){sessionData=result;if($('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome');}}
+    catch(e){if(!accountBusy&&!account&&$('#account-dialog').open&&$('#account-dialog').dataset.mode==='welcome')showAccount('welcome',e.message);}
+  }
+  async function submitAccount(e){
+    e.preventDefault();if(accountBusy)return;accountBusy=true;const f=e.target,mode=f.dataset.mode;
+    const btn=f.querySelector('button[type=submit]');btn.disabled=true;
+    const previous=account||sessionData?.user,checked=$('#account-import')?.checked===true;
+    const legacy=readCache(STORAGE_KEY);
+    const importSource=checked?(previous?(account?state:readCache(accountStorage(previous.id))||sessionData?.progress?.state):legacy):null;
+    const upgrade=mode==='register'&&previous?.kind==='guest';
+    try{
+      if(account){clearTimeout(cloudTimer);await flushCloud();}
+      const body={name:$('#account-name')?.value,username:$('#account-username')?.value,password:$('#account-password')?.value,publicName:$('#account-public')?.checked===true,upgradeGuest:upgrade,accountId:previous?.id};
+      const result=await requestCloud(mode,body);
+      // Upgrading an existing guest retains its server identity. Explicit imports only for cross-account or legacy data.
+      activateAccount(result,importSource,!!importSource&&!upgrade);
+      if(importSource)toast('Your selected study history is being merged.','success');
+    }catch(err){const error=$('#account-error');if(error)error.textContent=err.message;btn.disabled=false;}
+    finally{accountBusy=false;}
+  }
+  async function logoutAccount(){
+    if(accountBusy)return;accountBusy=true;
+    try{
+      if(account){await flushCloud();if(cloudPending&&!confirm('Some progress has not synced. Keep it locally and sign out?'))return;}
+      const current=account||sessionData?.user;if(current)await requestCloud('logout',{accountId:current.id});
+      clearTimeout(cloudTimer);accountEpoch++;offlineMode=false;account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
+    }catch(e){toast(e.message,'error');}finally{accountBusy=false;}
+  }
+  function renderLeaderboard(){
+    const rows=leaderboardRows||[];
+    return pageHead('COMMUNITY · COMPLETION ORDER','Leaderboards','First to finish the entire syllabus ranks first. Open to guests and registered learners. Rankings use the first server-recorded completion of all 41 lessons, not score or XP.')+
+      '<div class="notice" style="margin-bottom:16px">Progress is learner-reported and imported history is marked. Server receipt time determines the order; this is a study completion board, not a proctored competition. Names are shown only with permission.</div>'+
+      '<div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Syllabus completion race</h2><p class="section-sub">Complete 41 of 41 lessons to join the rankings.</p></div><button class="btn secondary small" data-action="leaderboard-refresh">Refresh</button></div>'+
+      (leaderboardError?'<div class="notice warning">'+escapeHTML(leaderboardError)+'</div>':leaderboardRows===null?'<p>Loading rankings…</p>':!rows.length?'<p class="muted">No finishers on this page yet. Be the first to complete the syllabus.</p>':
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Learner</th><th>Completed</th><th>Recorded at</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>#'+escapeHTML(r.rank)+'</strong></td><td>'+escapeHTML(r.name)+(r.imported?' <span class="pill">Imported history</span>':'')+'</td><td>41 / 41</td><td>'+escapeHTML(fmtDate(r.completed_at))+'</td></tr>').join('')+'</tbody></table></div>')+
+      '<div class="bank-pagination"><button class="btn secondary" data-action="leaderboard-prev" '+(leaderboardOffset===0?'disabled':'')+'>Previous</button><span>Page '+(leaderboardOffset/50+1)+'</span><button class="btn secondary" data-action="leaderboard-next" '+(rows.length<50?'disabled':'')+'>Next</button></div></div>'+
+      (account?'<div class="card card-pad" style="margin-top:15px"><h2 class="section-heading">Your leaderboard privacy</h2><p>Your display name is '+(account.publicName?'public when you finish.':'private; your entry will be anonymous.')+'</p><button class="btn secondary" data-action="leaderboard-privacy">'+(account.publicName?'Hide my name':'Show my display name')+'</button></div>':'');
+  }
+  let leaderboardRequest=0;
+  async function loadLeaderboard(offset=0){const request=++leaderboardRequest;leaderboardOffset=Math.max(0,offset);leaderboardError='';try{const r=await requestCloud('leaderboard',{offset:leaderboardOffset});if(request!==leaderboardRequest)return;leaderboardRows=r.rows;}catch(e){if(request!==leaderboardRequest)return;leaderboardError=e.message;}if(route().parts[0]==='leaderboards')render();}
+  function renderAdmin(){
+    if(!account?.admin)return pageHead('RESTRICTED','Administration','Administrator sign-in is required.')+emptyState('◇','Access restricted','Only authorized administrators may view student data.');
+    const rows=adminRows||[];
+    let detail='';
+    if(adminDetail){
+      const r=adminDetail,s=r.state||{},attempts=s.attempts||[],stats=attempts.reduce((acc,a)=>{acc.total+=a.total;acc.score+=a.score;return acc;},{total:0,score:0});
+      detail='<div class="card card-pad" style="margin-top:15px"><h2 class="section-heading">'+escapeHTML(r.display_name)+' · '+escapeHTML(r.public_id)+'</h2><p>Completed lessons: '+Number(r.completed_count||0)+'/41 · Attempts: '+attempts.length+' · Answer accuracy: '+(stats.total?Math.round(100*stats.score/stats.total)+'%':'—')+'</p><div class="activity-list">'+modules.map(m=>'<div class="activity-item"><strong>'+escapeHTML(m.title)+'</strong><span>'+m.topics.filter(t=>s.lessons?.[t.id]?.completed).length+'/'+m.topics.length+'</span></div>').join('')+'</div><h3>Recent battle history</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Battle</th><th>Score</th><th>Completed</th></tr></thead><tbody>'+attempts.slice(-50).reverse().map(a=>'<tr><td>'+escapeHTML(a.label)+'</td><td>'+Number(a.score)+'/'+Number(a.total)+'</td><td>'+escapeHTML(fmtDate(a.completedAt))+'</td></tr>').join('')+'</tbody></table></div></div>';
+    }
+    return pageHead('ADMIN ONLY','Student progress','Private administration for guest and registered accounts. Accesses are recorded in the server audit log.')+
+      '<div class="card card-pad"><div class="field"><label for="admin-search">Search username, display name or account ID</label><input id="admin-search" value="'+escapeHTML(adminSearch)+'"></div><button class="btn small" data-action="admin-search">Search</button>'+
+      (adminError?'<p class="account-error">'+escapeHTML(adminError)+'</p>':adminRows===null?'<p>Loading accounts…</p>':'<div class="table-wrap"><table class="data-table"><thead><tr><th>Account</th><th>Type</th><th>Lessons</th><th>Attempts</th><th>Last active</th><th></th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+escapeHTML(r.display_name)+'<br><small>'+escapeHTML(r.public_id)+'</small></td><td>'+(r.username?'Registered':'Guest')+'</td><td>'+Number(r.completed_count)+'/41</td><td>'+Number(r.attempts)+'</td><td>'+escapeHTML(fmtDate(r.last_seen_at))+'</td><td><button class="btn small secondary" data-action="admin-detail" data-target="'+escapeHTML(r.public_id)+'">View</button></td></tr>').join('')+'</tbody></table></div>')+
+      '<div class="bank-pagination"><button class="btn secondary" data-action="admin-prev" '+(adminOffset===0?'disabled':'')+'>Previous</button><button class="btn secondary" data-action="admin-next" '+(rows.length<50?'disabled':'')+'>Next</button></div></div>'+detail;
+  }
+  async function loadAdmin(offset=0){if(!account?.admin)return;const epoch=accountEpoch;adminOffset=Math.max(0,offset);adminError='';try{const r=await requestCloud('admin-list',{accountId:account.id,offset:adminOffset,search:adminSearch});if(epoch!==accountEpoch)return;adminRows=r.rows;}catch(e){if(epoch!==accountEpoch)return;adminError=e.message;}if(route().parts[0]==='admin')render();}
+
   function render(){
     const r=route(); const p=r.parts; let content=''; let active='/dashboard'; let crumb='Overview';
+    if(!account&&!offlineMode&&p[0]!=='leaderboards'){updateSidebar('');setTopbar('','Welcome');$('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;}
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
     else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
     else if(p[0]==='module'){active=`/module/${p[1]}`;const m=byModule(p[1]);crumb=m?`Module ${m.roman}`:'Module';content=m?renderModule(m):emptyState('◇','Module not found','Choose a module from the campaign map.',btn('Open campaign','go-campaign'));}
@@ -169,6 +321,8 @@
     else if(p[0]==='battle'){active='/practice';crumb='Battle in progress';content=renderBattle();}
     else if(p[0]==='result'){active='/history';crumb='Battle results';content=renderResult(p[1]);}
     else if(p[0]==='practice'){active='/practice';crumb='Practice Arena';content=renderPractice();}
+    else if(p[0]==='leaderboards'){active='/leaderboards';crumb='Leaderboards';content=renderLeaderboard();}
+    else if(p[0]==='admin'){active='/admin';crumb='Administration';content=renderAdmin();}
     else if(p[0]==='bank'){active='/bank';crumb='Question Bank';content=renderQuestionBank();}
     else if(p[0]==='mock'){active='/mock';crumb='Final Mock Exam';content=renderMock();}
     else if(p[0]==='history'){active='/history';crumb='Battle History';content=renderHistory();}
@@ -362,8 +516,22 @@
   }
 
   document.addEventListener('click',e=>{
-    const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);return;}
+    const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
+
+    if(a==='account-open')return showAccount('welcome');
+    if(a==='account-guest'||a==='account-register'||a==='account-login')return showAccount(a.split('-')[1]);
+    if(a==='account-back')return showAccount('welcome');
+    if(a==='account-resume'){if(account){$('#account-dialog').close();return;}if(sessionData?.user)return activateAccount(sessionData);}
+    if(a==='account-logout')return logoutAccount();
+    if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';$('#account-dialog').close();updateAccountChrome();render();return;}
+    if(a==='account-public-leaderboard'){$('#account-dialog').close();go('/leaderboards');loadLeaderboard(0);return;}
+    if(a==='leaderboard-refresh')return loadLeaderboard(leaderboardOffset);
+    if(a==='leaderboard-prev'||a==='leaderboard-next')return loadLeaderboard(leaderboardOffset+(a==='leaderboard-next'?50:-50));
+    if(a==='leaderboard-privacy'&&account){const epoch=accountEpoch;requestCloud('privacy',{accountId:account.id,publicName:!account.publicName}).then(r=>{if(epoch!==accountEpoch)return;account=r.user;updateAccountChrome();loadLeaderboard(leaderboardOffset);}).catch(e=>toast(e.message,'error'));return;}
+    if(a==='admin-search'){adminSearch=$('#admin-search')?.value||'';adminDetail=null;return loadAdmin(0);}
+    if(a==='admin-prev'||a==='admin-next'){adminDetail=null;return loadAdmin(adminOffset+(a==='admin-next'?50:-50));}
+    if(a==='admin-detail'&&account?.admin){const epoch=accountEpoch;requestCloud('admin-detail',{accountId:account.id,target:el.dataset.target}).then(r=>{if(epoch!==accountEpoch)return;adminDetail=r.record;render();}).catch(e=>toast(e.message,'error'));return;}
     if(a==='open-sidebar')return openSidebar();if(a==='close-sidebar')return closeSidebar();if(a==='theme-toggle'){state.theme=state.theme==='dark'?'light':'dark';save();render();return;}
     if(a==='go-campaign')return go('/campaign');if(a==='go-practice')return go('/practice');if(a==='go-mock')return go('/mock');if(a==='go-history')return go('/history');if(a==='go-mistakes')return go('/mistakes');if(a==='go-analytics')return go('/analytics');
     if(a==='open-module')return go(`/module/${el.dataset.module}`);if(a==='open-topic')return go(`/lesson/${el.dataset.topic}`);
@@ -393,6 +561,7 @@
       const paperId=$('#paper-question-paper')?.value;const topicId=$('#paper-question-topic')?.value;const prompt=$('#paper-question-prompt')?.value.trim();if(!paperId||!topicId){toast('Choose a source paper and topic.','error');return;}state.paperQuestions.push({id:`pq-${Date.now()}`,paperId,topicId,prompt:prompt||'(Question text not entered)',addedAt:new Date().toISOString()});save();paperFormOpen=false;paperRecordForm={paperId:'',topicId:'',prompt:''};toast('Actual paper question tagged.','success');render();return;
     }
     if(a==='export-data'){const blob=new Blob([JSON.stringify({...state,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='syllabus-quest-progress-backup.json';link.click();URL.revokeObjectURL(url);toast('Progress backup exported.','success');return;}
+    if(a==='reset-progress'&&account){toast('Cloud history is preserved. Export a backup or sign out to study separately.','error');return;}
     if(a==='reset-progress'){if(!confirm('Reset all local progress, attempts, scores and paper tags? This cannot be undone.'))return;const theme=state.theme;state=blankState();state.theme=theme;save();toast('Local progress reset.');go('/dashboard');return;}
   });
 
@@ -434,9 +603,14 @@
   });
   document.addEventListener('input',e=>{if(e.target.id==='practice-query')practiceForm.query=e.target.value;});
   document.addEventListener('keydown',e=>{if(e.target.id==='bank-query'&&e.key==='Enter'){e.preventDefault();readBankFilters();bankPage=0;render();}});
-  window.addEventListener('hashchange',render);
+  document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);});
+  $('#account-dialog').addEventListener('cancel',e=>e.preventDefault());
+  window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
+  window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open){cloudPending=true;flushCloud();}});
+  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards'&&leaderboardRows===null)loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.
   document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';
   if(!location.hash)location.hash='/dashboard';else render();
+  initAccount();
 })();

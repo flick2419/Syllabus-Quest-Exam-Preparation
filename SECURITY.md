@@ -24,3 +24,5 @@ Syllabus Quest is a static, browser-side application. It has no backend, account
 The repository uses a restrictive Content Security Policy and additional browser security headers through `vercel.json`. The GitHub Actions quality workflow has read-only repository permissions and uses actions pinned to full commit SHAs. Dependabot checks GitHub Actions references weekly.
 
 These measures reduce attack surface but do not guarantee that the application is free of vulnerabilities. Please report suspected issues responsibly.
+
+Cloud backend: DATABASE_URL is sensitive and production-only; no client-side credentials. Authentication uses scrypt salted hashes, randomly generated session tokens stored as hashes, secure HttpOnly same-site cookies, same-origin checks, request limits, parameterized queries and server-side role checks. Leaderboard completion is learner-reported; answers remain public in the existing study bank. Do not interpret rankings as verified competitive exam results. Full penetration testing is separate from implementation checks.
