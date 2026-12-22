@@ -24,9 +24,9 @@ The current question bank contains 282 distinct active questions, including 45 f
 - Topic Battles, module Boss Battles and a 40-mark final mock.
 - Single-answer and multiple-select questions, answer navigator and flag-for-review.
 - Results with explanations, source labels, replay and best-score preservation.
-- Dedicated Question Bank with all questions, topic/module/level/format filters, search, answer reveals, pagination and practice controls.
+- Dedicated Question Bank with all questions, topic/module/level/format filters, search, answer reveals, pagination and a continuous 282-question run.
 - 40-question mocks contain 10 unique questions per module, prioritizing unseen mock questions while they are available. Replays intentionally repeat a paper; old duplicate sets are repaired when replayed.
-- Practice Arena, Battle History, Mistake Review and Progress Analytics.
+- Dedicated Notes Questions tab with all 45 original notes questions and a separate run; Battle History, prominent Mistake Review and Progress Analytics.
 - Question Paper Analysis with manual question entry and topic tagging.
 - Local progress storage and JSON export/import.
 
@@ -78,8 +78,8 @@ AI-generated practice is not official exam material. No open-source licence is g
 - Guests can upgrade the same account without losing progress; named users can sign in on other devices.
 - The public Leaderboards tab orders all finishers by the first server-recorded 41/41 lesson completion. It does not verify learning or exam integrity.
 - Existing browser study records are imported only when the learner explicitly chooses to transfer them. Paper records and in-progress battles remain local.
-- Admin access is assigned out of band to a confirmed registered account via Neon SQL by the owner. No default admin credentials, no public self-promotion endpoint. Admin pages never display password hashes or session tokens.
-- Password recovery is not yet available. Keep passwords safe. Guest access depends on the current cookie; use a registered account for recovery on another device.
-- `db/001_cloud_accounts.sql` defines the database schema; `api/sq.js` is the server API. Local static preview cannot perform cloud operations. Production credentials are scoped to production; use an isolated Neon branch and separate credentials for development.
+- Admin access is assigned out of band to a confirmed registered account via Neon SQL by the owner. No default admin credentials, no public self-promotion endpoint. Admin pages never display password hashes or session tokens. Admins can view usernames and last observed IP, reset a learner’s synced progress, delete non-admin accounts, and ban/unban IPs from cloud API access. IP bans may affect shared networks; static/offline study content cannot be securely IP-blocked by the API alone.
+- Password recovery is not yet available. Keep passwords safe. Guest access depends on browser cookies; use a registered account for recovery on another device. A browser is linked to the first account created there; subsequent registration reuses it while authenticated, or requires the original credentials after logout. Clearing cookies or using a different browser defeats device linking; IPs are not used to authenticate users.
+- `db/001_cloud_accounts.sql` defines the original database schema; apply `db/002_account_controls.sql` as the schema owner on test and production prior to deploying the update; `api/sq.js` is the server API. Local static preview cannot perform cloud operations. Production credentials are scoped to production; use an isolated Neon branch and separate credentials for development.
 
 Development test infrastructure uses a separate Neon branch, with a branch-scoped preview database connection. Production progress is not used for testing.
