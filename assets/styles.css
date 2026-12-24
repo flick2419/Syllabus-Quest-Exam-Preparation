@@ -50,3 +50,6 @@ button,input,select,textarea{font-family:var(--font);font-optical-sizing:auto}
 .admin-actions .activity-item{justify-content:space-between}
 #account-button{max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 @media(max-width:600px){.run-launch,.review-callout{align-items:stretch;flex-direction:column;padding:17px;gap:12px}.run-card .option{font-size:12px;padding:12px}.run-shell .section-head-row{align-items:center}.run-shell .page-title{font-size:18px}#account-button{max-width:120px}.run-navigator .question-map{max-height:200px}.run-card .question-footer{gap:8px}}
+
+/* Security reauthentication and recovery code display retain the existing account modal style. */
+.security-code{display:block;word-break:break-all;padding:12px 0;font-size:15px;font-weight:700}.recovery-codes{display:grid;grid-template-columns:1fr;gap:5px;margin:16px 0}.recovery-codes code{padding:7px 10px;background:var(--surface-3);border-radius:7px;word-break:break-all;user-select:all}.account-summary .notice{margin-top:14px}.account-summary .page-header-actions{margin-top:14px}
