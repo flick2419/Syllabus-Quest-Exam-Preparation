@@ -1,0 +1,7 @@
+# Privacy and study data
+
+The platform collects chosen display name, optional username, salted password hash, study records, progress, attempts, timestamps, and last observed IP for approved moderation. Registered accounts synchronize to the server. Public leaderboard names are opt-in; otherwise entries are labeled Private learner. Authorized admins can view account names, IDs, IPs and study progress; they never see password hashes, session tokens, authenticator keys or recovery codes.
+
+Active sessions use HttpOnly cookies. An independent browser cookie links the original guest lineage; it does not authorize registered accounts. Account-scoped local progress is retained to recover unsynced work after sign-out or network interruption; sign out before sharing a device, export needed progress and clear site/browser data only after confirming cloud synchronization. The cache is not an encrypted private vault on a shared device. Unrelated account imports require explicit learner action.
+
+Administrator TOTP seeds are encrypted server-side, recovery codes/credentials stored as hashes. Security event subjects are pseudonymized user-ID hashes, never passwords or raw session tokens. User account deletion controls and retention automation are planned for the privacy release; existing admin moderation is restricted and audited. No student data was removed during this release. Default backup window depends on Neon plan; do not publish private backups.
