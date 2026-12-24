@@ -25,4 +25,4 @@ jobs:
         with:
           node-version: "22"
       - name: Validate static site
-        run: node scripts/check-site.mjs
+        run: npm test

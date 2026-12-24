@@ -164,6 +164,9 @@
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
   let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
   let checkingSession=true, sessionCheckError='';
+  let securityContext=null,securityBusy=false;
+  const sessionSignalKey=STORAGE_KEY+':session-signal';
+  function signalSessionChange(){try{localStorage.setItem(sessionSignalKey,String(Date.now())+'-'+Math.random());}catch{}}
   let leaderboardRows=null, leaderboardOffset=0, leaderboardError='', adminRows=null, adminOffset=0, adminError='', adminDetail=null, adminSearch='', adminBans=[];
   const accountStorage=id=>STORAGE_KEY+':account:'+id;
   let storageKey=STORAGE_KEY;
@@ -223,7 +226,7 @@
             const refreshed=await requestCloud('session');
             if(epoch!==accountEpoch)return;
             if(refreshed.user&&refreshed.user.id===accountId){activateAccount(refreshed);toast('Account progress refreshed.','success');}
-            else{localStorage.removeItem(accountStorage(accountId));accountEpoch++;account=null;sessionData=null;state=blankState();cloudPending=false;cloudStatus='Signed out';updateAccountChrome();render();}
+            else{clearAccount('Session ended. Sign in again to access your saved progress.');if(refreshed.user)activateAccount(refreshed);}
           }catch{cloudPending=true;cloudStatus='Sync unavailable · saved locally';updateAccountChrome();}
         }else{cloudPending=true;cloudStatus=e.status===403?'Cloud access blocked':'Sync unavailable · saved locally';updateAccountChrome();}
       }}
@@ -232,7 +235,7 @@
     return cloudInFlight;
   }
   function activateAccount(result,importSource=null,markImported=false){
-    accountEpoch++;clearTimeout(cloudTimer);offlineMode=false;adminRows=null;adminDetail=null;adminBans=[];account=result.user;sessionData=result;storageKey=accountStorage(account.id);
+    accountEpoch++;clearTimeout(cloudTimer);closeSecurity();offlineMode=false;adminRows=null;adminDetail=null;adminBans=[];account=result.user;sessionData=result;storageKey=accountStorage(account.id);
     const cached=readCache(storageKey),generation=account.generation||0;
     const stale=!!cached&&(cached.cloudGeneration||0)!==generation;
     const local=stale?null:cached;
@@ -253,8 +256,8 @@
     const importCheck=offerImport?'<label class="account-check"><input type="checkbox" id="account-import"> Import study progress from this browser into the account (only if it is yours)</label>':'';
     const publicCheck='<label class="account-check"><input type="checkbox" id="account-public"> Display my chosen name on the public leaderboard (otherwise shown as Private learner)</label>';
     const form=mode==='guest'?'<label for="account-name">Guest username / display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname" placeholder="e.g. StudyNinja">':
-      mode==='register'?'<label for="account-name">Display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname"><label for="account-username">Unique username</label><input id="account-username" name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" autocomplete="username"><label for="account-password">Password (12+ characters)</label><input id="account-password" name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><p class="tiny muted">Keep your password safe; password recovery is not yet available.</p>':
-      mode==='login'?'<label for="account-username">Username or account ID</label><input id="account-username" name="username" required maxlength="40" autocomplete="username"><label for="account-password">Password</label><input id="account-password" name="password" type="password" required maxlength="128" autocomplete="current-password">':'';
+      mode==='register'?'<label for="account-name">Display name</label><input id="account-name" name="name" required minlength="2" maxlength="40" autocomplete="nickname"><label for="account-username">Unique username</label><input id="account-username" name="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" autocomplete="username"><label for="account-password">Password (15+ characters)</label><input id="account-password" name="password" type="password" required minlength="15" maxlength="128" autocomplete="new-password"><p class="tiny muted">Use a unique password or long passphrase. Password recovery is not available without a verified recovery method.</p>':
+      mode==='login'?'<label for="account-username">Username or account ID</label><input id="account-username" name="username" required maxlength="40" autocomplete="username"><label for="account-password">Password</label><input id="account-password" name="password" type="password" required maxlength="128" autocomplete="current-password"><label for="account-code">Authenticator or recovery code (if enabled)</label><input id="account-code" name="code" type="password" maxlength="40" autocomplete="one-time-code">':'';
     const resume=saved||account;
     content.innerHTML='<div class="eyebrow">SYLLABUS QUEST · CLOUD ACCOUNTS</div><h2 id="account-title">'+(mode==='guest'?'Continue as guest':mode==='register'?'Create your account':mode==='login'?'Welcome back':'Choose how to study')+'</h2><p class="section-sub">'+(mode==='welcome'?'Keep your progress, study across devices and race to complete the syllabus.':escapeHTML(accountNotice()))+'</p>'+
       '<p id="account-error" role="alert" class="account-error">'+escapeHTML(message)+'</p>'+
@@ -264,6 +267,7 @@
         '<p class="tiny muted">Guest access is tied to this browser session. Registered accounts work on other devices.</p>':
         '<form id="account-form" data-mode="'+mode+'" class="account-form">'+form+(mode!=='login'?publicCheck:'')+importCheck+'<button type="submit" class="btn account-wide">'+(mode==='guest'?'Start as guest':mode==='register'?'Create account':'Sign in')+'</button><button type="button" class="btn ghost account-wide" data-action="account-back">Back</button></form>')+
       '<p class="tiny muted">'+escapeHTML(accountNotice())+'</p>'+
+      (mode==='welcome'&&resume?.kind==='registered'?'<button class="btn secondary account-wide" data-action="account-security-settings">Account security settings</button>':'')+
       (mode==='welcome'&&resume?'<button class="btn ghost account-wide" data-action="account-logout">Sign out of this browser</button>':'')+
       (message?'<button class="btn ghost account-wide" data-action="account-offline">Continue offline (local only)</button>':'');
     if(!d.open)d.showModal();
@@ -293,10 +297,10 @@
     const upgrade=mode==='register'&&previous?.kind==='guest';
     try{
       if(account){clearTimeout(cloudTimer);await flushCloud();}
-      const body={name:$('#account-name')?.value,username:$('#account-username')?.value,password:$('#account-password')?.value,publicName:$('#account-public')?.checked===true,upgradeGuest:upgrade,accountId:previous?.id};
+      const body={name:$('#account-name')?.value,username:$('#account-username')?.value,password:$('#account-password')?.value,code:$('#account-code')?.value,publicName:$('#account-public')?.checked===true,upgradeGuest:upgrade,accountId:previous?.id};
       const result=await requestCloud(mode,body);
       // Upgrading an existing guest retains its server identity. Explicit imports only for cross-account or legacy data.
-      activateAccount(result,importSource,!!importSource&&!upgrade);
+      activateAccount(result,importSource,!!importSource&&!upgrade);signalSessionChange();
       if(result.reused)toast('You are using your first registered account.','success');
       if(importSource)toast('Your selected study history is being merged.','success');
     }catch(err){const error=$('#account-error');if(error)error.textContent=err.message;btn.disabled=false;}
@@ -307,8 +311,88 @@
     try{
       if(account){await flushCloud();if(cloudPending&&!confirm('Some progress has not synced. Keep it locally and sign out?'))return;}
       const current=account||sessionData?.user;if(current)await requestCloud('logout',{accountId:current.id});
-      clearTimeout(cloudTimer);accountEpoch++;offlineMode=false;checkingSession=false;sessionCheckError='';account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;updateAccountChrome();render();showAccount('welcome');
+      clearAccount();signalSessionChange();
     }catch(e){toast(e.message,'error');}finally{accountBusy=false;}
+  }
+  // Secrets are typed into a dedicated modal and are never stored in localStorage.
+  function closeSecurity(){
+    securityContext=null;const dialog=$('#security-dialog');
+    if(dialog?.open)dialog.close();
+    const content=$('#security-dialog-content');if(content)content.innerHTML='';
+  }
+  function clearAccount(message=''){
+    // Preserve account-scoped cached progress; never import it into a different identity.
+    clearTimeout(cloudTimer);accountEpoch++;closeSecurity();offlineMode=false;checkingSession=false;sessionCheckError='';account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;adminBans=[];adminError='';updateAccountChrome();render();showAccount('welcome',message);
+  }
+  async function refreshIdentity(){
+    if(checkingSession)return;const epoch=accountEpoch;
+    try{
+      const result=await requestCloud('session');
+      if(epoch!==accountEpoch)return;
+      if(!result.user){if(account)clearAccount('Session ended. Sign in again to resume your account.');return;}
+      if(!account||result.user.id!==account.id||result.user.admin!==account.admin||result.user.mfaEnabled!==account.mfaEnabled){activateAccount(result);return;}
+      account=result.user;sessionData=result;updateAccountChrome();
+    }catch{/* A network error does not establish that the session ended. */}
+  }
+  const credentialField=(label,id,autocomp='current-password',extra='')=>'<label for="'+id+'">'+label+'</label><input id="'+id+'" type="password" required maxlength="128" autocomplete="'+autocomp+'" '+extra+'>';
+  function showSecurity(action,details={}){
+    if(!account||!account.username||securityBusy)return;
+    if((action==='mfa-start'||action==='mfa-confirm'||action.startsWith('admin-'))&&!account.admin)return;
+    const modal=$('#security-dialog'),content=$('#security-dialog-content');
+    securityContext={action,...details};
+    const heading={
+      'password-change':'Change password','logout-all':'Sign out all devices','mfa-start':account.mfaEnabled?'Replace authenticator':'Set up administrator 2FA','mfa-confirm':'Verify authenticator',
+      'admin-delete':'Confirm account deletion','admin-reset':'Confirm progress reset','admin-ban':'Confirm IP ban','admin-unban':'Confirm IP removal'
+    }[action];
+    let description=details.description||'Confirm your identity to continue.';
+    let fields='';
+    if(action==='mfa-confirm'){
+      description='In your authenticator, add a time-based account named Syllabus Quest. Enter the setup key manually and then type the current six-digit code. The setup expires in ten minutes.';
+      fields='<div class="notice"><strong>Setup key</strong><code class="security-code">'+escapeHTML(details.seed)+'</code><small>Keep this private. Do not share or screenshot it.</small></div>'+credentialField('Six-digit authenticator code','security-code','one-time-code','inputmode="numeric" pattern="[0-9]{6}"');
+      // The setup secret remains only in the modal, not in persistent state.
+      securityContext={action};
+    }else{
+      fields=credentialField('Current password','security-current');
+      if(account.mfaEnabled)fields+=action==='mfa-start'?'<label for="security-code">Authenticator or recovery code (leave blank only after recent recovery-code login)</label><input id="security-code" type="password" maxlength="40" autocomplete="one-time-code">':credentialField('Authenticator or unused recovery code','security-code','one-time-code');
+      if(action==='password-change'){
+        description='Use a unique password or passphrase of at least 15 characters. All existing sessions will be revoked; this browser receives a new session.';
+        fields+=credentialField('New password','security-new','new-password','minlength="15"')+credentialField('Confirm new password','security-confirm','new-password','minlength="15"');
+      }
+      if(action==='logout-all')description='Sign out of this browser and every other signed-in device. Your study progress stays saved.';
+      if(action==='mfa-start')description='Optional second-factor protection for administrators. You will verify an authenticator before it is enabled and receive ten one-time recovery codes. Replacing it invalidates previous codes only after verification.';
+    }
+    content.innerHTML='<div class="eyebrow">ACCOUNT SECURITY</div><h2 id="security-title">'+escapeHTML(heading)+'</h2><p class="section-sub">'+escapeHTML(description)+'</p><p id="security-error" role="alert" class="account-error"></p><form id="security-form" class="account-form">'+fields+'<button class="btn account-wide" type="submit">'+(action==='mfa-start'?'Generate setup key':action==='mfa-confirm'?'Enable 2FA':'Confirm')+'</button><button type="button" class="btn ghost account-wide" data-action="security-close">Cancel</button></form>';
+    if(!modal.open)modal.showModal();
+  }
+  function showRecoveryCodes(codes){
+    securityContext=null;const modal=$('#security-dialog'),content=$('#security-dialog-content');
+    content.innerHTML='<div class="eyebrow">ACCOUNT SECURITY</div><h2 id="security-title">Two-factor authentication enabled</h2><p class="section-sub">Save these one-time recovery codes in a password manager or secure offline location. They appear only once. Each code can be used with your password when you lose your authenticator.</p><div class="recovery-codes">'+codes.map(c=>'<code>'+escapeHTML(c)+'</code>').join('')+'</div><button class="btn account-wide" data-action="security-close">I have saved my recovery codes</button>';
+    if(!modal.open)modal.showModal();
+  }
+  async function submitSecurity(e){
+    e.preventDefault();if(securityBusy||!securityContext||!account)return;
+    const {action,target,ip}=securityContext,epoch=accountEpoch,accountId=account.id;
+    const form=e.target,submit=form.querySelector('button[type=submit]');
+    const currentPassword=$('#security-current')?.value,code=$('#security-code')?.value,newPassword=$('#security-new')?.value;
+    const error=$('#security-error');
+    if(action==='password-change'&&newPassword!==$('#security-confirm')?.value){error.textContent='New passwords do not match.';return;}
+    submit.disabled=true;securityBusy=true;
+    try{
+      if(action==='password-change'||action==='logout-all'||action==='mfa-confirm'){await flushCloud();if(cloudPending&&!confirm('Some progress is still saved locally. Continue and sync after signing in?'))return;}
+      const result=await requestCloud(action,{accountId,currentPassword,code,newPassword,target,ip});
+      if(epoch!==accountEpoch)return;
+      form.reset();
+      if(action==='mfa-start'){securityBusy=false;showSecurity('mfa-confirm',{seed:result.seed});return;}
+      if(action==='mfa-confirm'){activateAccount(result);signalSessionChange();showRecoveryCodes(result.recoveryCodes);return;}
+      if(action==='password-change'){activateAccount(result);signalSessionChange();toast('Password changed. Other sessions revoked.','success');return;}
+      if(action==='logout-all'){clearAccount();signalSessionChange();toast('Signed out on every device.','success');return;}
+      closeSecurity();adminDetail=null;toast('Admin action completed.','success');loadAdmin(adminOffset);
+    }catch(err){if(epoch===accountEpoch){if(error)error.textContent=err.message;submit.disabled=false;if(err.status===401&&action!=='mfa-confirm')refreshIdentity();}}
+    finally{securityBusy=false;submit.disabled=false;}
+  }
+  function accountSecurityCard(){
+    if(!account?.username)return '';
+    return '<div class="card card-pad account-summary"><h2 class="section-heading">Account security</h2><p class="section-sub">Change your password or revoke all active sessions.</p><div class="page-header-actions"><button class="btn secondary" data-action="security-password">Change password</button><button class="btn secondary" data-action="security-logout-all">Sign out all devices</button></div>'+(account.admin?'<div class="notice '+(account.mfaEnabled?'success':'warning')+'"><strong>Administrator 2FA: '+(account.mfaEnabled?'Enabled':'Not enrolled')+'</strong><p>'+(account.mfaEnabled?'Use your authenticator or an unused recovery code when signing in.':'Set up an authenticator and save your recovery codes before relying on 2FA.')+'</p><button class="btn secondary" data-action="security-mfa" '+(account.mfaAvailable?'':'disabled')+'>'+(account.mfaEnabled?'Replace authenticator / recovery codes':'Set up two-factor authentication')+'</button>'+(!account.mfaAvailable?'<p class="tiny muted">MFA service configuration is unavailable.</p>':'')+'</div>':'')+'</div>';
   }
   function renderLeaderboard(){
     const rows=leaderboardRows||[];
@@ -330,7 +414,7 @@
       const r=adminDetail,s=r.state||{},attempts=s.attempts||[],stats=attempts.reduce((acc,a)=>{acc.total+=a.total;acc.score+=a.score;return acc;},{total:0,score:0});
       detail='<div class="card card-pad" style="margin-top:15px"><h2 class="section-heading">'+escapeHTML(r.display_name)+' · '+escapeHTML(r.public_id)+'</h2><p>Username: '+escapeHTML(r.username?'@'+r.username:'Guest · '+r.display_name)+' · Last IP: '+escapeHTML(r.last_ip||'Not recorded')+'</p>'+(r.role==='admin'?'':'<div class="page-header-actions admin-actions"><button class="btn secondary" data-action="admin-reset" data-target="'+escapeHTML(r.public_id)+'">Reset study data</button><button class="btn danger" data-action="admin-delete" data-target="'+escapeHTML(r.public_id)+'">Delete account</button>'+(r.last_ip?'<button class="btn danger" data-action="admin-ban" data-ip="'+escapeHTML(r.last_ip)+'">Ban last IP</button>':'')+'</div>')+'<p>Completed lessons: '+Number(r.completed_count||0)+'/41 · Attempts: '+attempts.length+' · Answer accuracy: '+(stats.total?Math.round(100*stats.score/stats.total)+'%':'—')+'</p><div class="activity-list">'+modules.map(m=>'<div class="activity-item"><strong>'+escapeHTML(m.title)+'</strong><span>'+m.topics.filter(t=>s.lessons?.[t.id]?.completed).length+'/'+m.topics.length+'</span></div>').join('')+'</div><h3>Recent battle history</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Battle</th><th>Score</th><th>Completed</th></tr></thead><tbody>'+attempts.slice(-50).reverse().map(a=>'<tr><td>'+escapeHTML(a.label)+'</td><td>'+Number(a.score)+'/'+Number(a.total)+'</td><td>'+escapeHTML(fmtDate(a.completedAt))+'</td></tr>').join('')+'</tbody></table></div></div>';
     }
-    return pageHead('ADMIN ONLY','Student progress','Manage guest and registered accounts, study data and IP bans. Actions are recorded in the server audit log.')+
+    return pageHead('ADMIN ONLY','Student progress','Manage guest and registered accounts, study data and IP bans. Actions are recorded in the server audit log.')+accountSecurityCard()+
       '<div class="card card-pad"><div class="field"><label for="admin-search">Search username, display name or account ID</label><input id="admin-search" value="'+escapeHTML(adminSearch)+'"></div><button class="btn small" data-action="admin-search">Search</button>'+
       (adminError?'<p class="account-error">'+escapeHTML(adminError)+'</p>':adminRows===null?'<p>Loading accounts…</p>':'<div class="table-wrap"><table class="data-table"><thead><tr><th>Account</th><th>Type</th><th>Lessons</th><th>Attempts</th><th>Last active</th><th></th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+escapeHTML(r.display_name)+'<br><strong>'+escapeHTML(r.username?'@'+r.username:'Guest · '+r.display_name)+'</strong><br><small>'+escapeHTML(r.public_id)+'</small></td><td>'+(r.username?'Registered':'Guest')+'</td><td>'+Number(r.completed_count)+'/41</td><td>'+Number(r.attempts)+'</td><td>'+escapeHTML(fmtDate(r.last_seen_at))+'</td><td><button class="btn small secondary" data-action="admin-detail" data-target="'+escapeHTML(r.public_id)+'">View</button></td></tr>').join('')+'</tbody></table></div>')+
       '<div class="bank-pagination"><button class="btn secondary" data-action="admin-prev" '+(adminOffset===0?'disabled':'')+'>Previous</button><button class="btn secondary" data-action="admin-next" '+(rows.length<50?'disabled':'')+'>Next</button></div></div>'+detail+'<div class="card card-pad admin-actions"><h2 class="section-heading">IP bans</h2><p class="section-sub">Bans block cloud access for everyone sharing that IP. They do not remove accounts.</p><div class="field"><label for="ban-ip">IPv4 or IPv6 address</label><input id="ban-ip" placeholder="IP address"></div><button class="btn danger" data-action="admin-ban">Ban IP</button><div class="activity-list">'+(adminBans.length?adminBans.map(b=>'<div class="activity-item"><strong>'+escapeHTML(b.ip)+'</strong><button class="btn secondary small" data-action="admin-unban" data-ip="'+escapeHTML(b.ip)+'">Unban</button></div>').join(''):'<p class="muted">No banned IPs.</p>')+'</div></div>';
@@ -499,7 +583,7 @@
   }
 
   function renderSettings(){
-    return `${pageHead('YOUR DEVICE · YOUR DATA','Settings & backup','Progress, lesson positions, answers and battle history are stored locally in this browser. Export a backup before changing devices.')}
+    return `${pageHead('YOUR DEVICE · YOUR DATA','Settings & backup','Progress, lesson positions, answers and battle history are stored locally in this browser. Export a backup before changing devices.')}${accountSecurityCard()}
       ${account?'<div class="card card-pad account-summary"><h2 class="section-heading">Your account</h2><p>Username: <strong>'+escapeHTML(account.username?'@'+account.username:account.name+' (guest)')+'</strong></p><p class="muted">Account ID: '+escapeHTML(account.id)+'</p></div>':''}
       <div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Appearance</h2><p class="section-sub">Choose a comfortable reading theme.</p><div class="activity-item" style="margin-top:15px"><div class="activity-dot">◐</div><div style="flex:1"><strong>${state.theme==='dark'?'Dark mode':'Light mode'}</strong><small>Theme is saved on this device.</small></div><button class="btn secondary small" data-action="theme-toggle">Switch theme</button></div></div><div class="card card-pad"><h2 class="section-heading">Progress backup</h2><p class="section-sub">Export your progress and import it later on this or another browser.</p><div class="page-header-actions" style="margin-top:15px"><button class="btn" data-action="export-data">↓ Export backup (.json)</button><label class="btn secondary" for="import-data" style="cursor:pointer">↑ Import backup</label><input id="import-data" type="file" accept="application/json,.json" style="display:none"></div></div></div>
       <div class="card card-pad" style="margin-top:16px"><h2 class="section-heading">Local storage summary</h2><div class="grid grid-3" style="margin-top:15px"><div><div class="stat-value">${Object.keys(state.lessons).length}</div><div class="stat-label">Lesson records</div></div><div><div class="stat-value">${state.attempts.length}</div><div class="stat-label">Battle attempts</div></div><div><div class="stat-value">${state.paperQuestions.length}</div><div class="stat-label">Tagged paper questions</div></div></div><p class="tiny muted" style="margin-top:14px">This standalone version does not require an account or send your study data to a server. Clearing browser data may erase progress unless you export a backup.</p></div>
@@ -560,6 +644,11 @@
     if(a==='account-back')return showAccount('welcome');
     if(a==='account-resume'){if(account){$('#account-dialog').close();return;}if(sessionData?.user)return activateAccount(sessionData);}
     if(a==='account-logout')return logoutAccount();
+    if(a==='account-security-settings'){$('#account-dialog').close();return go('/settings');}
+    if(a==='security-password')return showSecurity('password-change');
+    if(a==='security-logout-all')return showSecurity('logout-all');
+    if(a==='security-mfa')return showSecurity('mfa-start');
+    if(a==='security-close'&&!securityBusy)return closeSecurity();
     if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';if($('#account-dialog').open)$('#account-dialog').close();updateAccountChrome();render();return;}
     if(a==='account-public-leaderboard'){$('#account-dialog').close();go('/leaderboards');loadLeaderboard(0);return;}
     if(a==='leaderboard-refresh')return loadLeaderboard(leaderboardOffset);
@@ -567,10 +656,9 @@
     if(a==='leaderboard-privacy'&&account){const epoch=accountEpoch;requestCloud('privacy',{accountId:account.id,publicName:!account.publicName}).then(r=>{if(epoch!==accountEpoch)return;account=r.user;updateAccountChrome();loadLeaderboard(leaderboardOffset);}).catch(e=>toast(e.message,'error'));return;}
     if(['admin-delete','admin-reset','admin-ban','admin-unban'].includes(a)&&account?.admin){
       const target=el.dataset.target,ip=el.dataset.ip||$('#ban-ip')?.value.trim();
-      const prompt=a==='admin-delete'?'Permanently delete this account and all cloud progress?':a==='admin-reset'?'Reset all cloud study progress for this account?':a==='admin-ban'?'Block cloud access from '+ip+'? Other users sharing this IP will also be affected.':'Unban '+ip+'?';
-      if(!confirm(prompt))return;
-      el.disabled=true;const epoch=accountEpoch;
-      requestCloud(a,{accountId:account.id,target,ip}).then(()=>{if(epoch!==accountEpoch)return;adminDetail=null;toast('Admin action completed.','success');loadAdmin(adminOffset);}).catch(e=>{el.disabled=false;toast(e.message,'error');});return;
+      if((a==='admin-ban'||a==='admin-unban')&&!ip){toast('Enter an IP address.','error');return;}
+      const description=a==='admin-delete'?'Permanently delete the selected account '+target+' and its cloud progress?':a==='admin-reset'?'Reset all cloud study progress for '+target+'?':a==='admin-ban'?'Block cloud access from '+ip+'? Other users sharing this IP will also be affected.':'Unban '+ip+'?';
+      return showSecurity(a,{target,ip,description});
     }
     if(a==='admin-search'){adminSearch=$('#admin-search')?.value||'';adminDetail=null;return loadAdmin(0);}
     if(a==='admin-prev'||a==='admin-next'){adminDetail=null;return loadAdmin(adminOffset+(a==='admin-next'?50:-50));}
@@ -639,10 +727,12 @@
     }
   });
   document.addEventListener('keydown',e=>{if(e.target.id==='bank-query'&&e.key==='Enter'){e.preventDefault();readBankFilters();bankPage=0;render();}});
-  document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);});
+  document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);else if(e.target.id==='security-form')submitSecurity(e);});
   $('#account-dialog').addEventListener('cancel',e=>{if(!account&&!offlineMode)e.preventDefault();});
+  $('#security-dialog').addEventListener('cancel',e=>{if(securityBusy){e.preventDefault();return;}closeSecurity();});
+  window.addEventListener('storage',e=>{if(e.key===sessionSignalKey)refreshIdentity();});
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
-  window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open){cloudPending=true;flushCloud();}});
+  window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open&&!$('#security-dialog').open){cloudPending=true;flushCloud();}});
   window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards'&&leaderboardRows===null)loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.

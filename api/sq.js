@@ -6,11 +6,15 @@ const { promisify } = require('node:util');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { isIP } = require('node:net');
+const MFA=require('../server/auth');
 const derive = promisify(scrypt);
 let pool;
 const COOKIE='__Host-sq_session';
 const DEVICE='__Host-sq_browser';
 const DAYS=30;
+const ADMIN_SECONDS=12*3600;
+const LOGIN_ERROR='Incorrect sign-in details or authentication code.';
+const AUTH_FAILURES=new Set(['login','guest','register','password-change','logout-all','mfa-start','mfa-confirm','admin-ban','admin-unban','admin-delete','admin-reset','admin-list','admin-detail','admin-bans']);
 const catalog=JSON.parse(readFileSync(path.join(process.cwd(),'assets/data.js'),'utf8').match(/window\.SQ_DATA\s*=\s*([\s\S]*?)\s*;\s*$/)[1]);
 const topics=new Map(catalog.modules.flatMap(m=>m.topics).map(t=>[t.id,t]));
 const modules=new Set(catalog.modules.map(m=>m.id));
@@ -32,7 +36,7 @@ function db(){
  }
  return pool;
 }
-function profile(u){return {id:u.public_id,username:u.username,name:u.display_name,kind:u.username?'registered':'guest',admin:u.role==='admin',publicName:u.public_name,generation:u.progress_generation||0};}
+function profile(u){return {id:u.public_id,username:u.username,name:u.display_name,kind:u.username?'registered':'guest',admin:u.role==='admin',publicName:u.public_name,generation:u.progress_generation||0,mfaEnabled:u.mfa_enabled===true,mfaAvailable:u.role==='admin'&&/^[0-9a-f]{64}$/i.test(process.env.SQ_MFA_KEY||'')};}
 function tokenCookie(req,name){const match=(req.headers.cookie||'').match(new RegExp('(?:^|;\\s*)'+name+'=([a-f0-9]{64})(?:;|$)'));return match?match[1]:null;}
 function sessionToken(req){return tokenCookie(req,COOKIE);}
 function cookie(res,token,age=DAYS*86400,name=COOKIE){
@@ -54,16 +58,64 @@ async function lockBrowser(c,device){await c.query('SELECT pg_advisory_xact_lock
 async function bindBrowser(c,device,user){await c.query('INSERT INTO sq.browser_accounts(token_hash,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[hash(device),user.id]);}
 async function rememberIp(c,user,ip){if(ip)await c.query('UPDATE sq.users SET last_ip=$2::inet WHERE id=$1 AND last_ip IS DISTINCT FROM $2::inet',[user.id,ip]);}
 
-async function current(req,client=db()){
+// Existing sessions keep their original absolute expiry. New administrative sessions are shorter.
+const sessionCondition="s.expires_at>now() AND s.auth_epoch=u.auth_epoch AND s.role_at_issue=u.role AND (NOT u.mfa_enabled OR s.mfa_verified) AND ((u.role='admin' AND s.security_started_at>now()-interval '12 hours' AND s.last_activity_at>now()-interval '30 minutes') OR (u.role<>'admin' AND s.last_activity_at>now()-interval '7 days'))";
+async function current(req,client=db(),touch=true,lock=false){
  const token=sessionToken(req);if(!token)return null;
- const {rows}=await client.query('SELECT u.* FROM sq.sessions s JOIN sq.users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
- return rows[0]||null;
+ const tokenHash=hash(token);
+ const {rows}=await client.query('SELECT u.*,s.last_activity_at AS session_activity,s.mfa_verified AS session_mfa,s.recovery_at AS session_recovery_at FROM sq.sessions s JOIN sq.users u ON u.id=s.user_id WHERE s.token_hash=$1 AND '+sessionCondition+(lock?' FOR UPDATE OF s':''),[tokenHash]);
+ const user=rows[0]||null;
+ if(user&&touch&&Date.now()-new Date(user.session_activity).getTime()>60000)await client.query("UPDATE sq.sessions SET last_activity_at=now() WHERE token_hash=$1 AND last_activity_at<now()-interval '1 minute'",[tokenHash]);
+ return user;
 }
-async function newSession(client,user,req,res){
+async function lockedActive(c,req,expected){
+ // All sensitive identity/progress writes serialize on the same account row.
+ const locked=await c.query('SELECT id FROM sq.users WHERE id=$1 FOR UPDATE',[expected.id]);
+ if(!locked.rows[0])throw fail(401,'Please sign in again.');
+ const fresh=await current(req,c,false,true);
+ if(!fresh||fresh.id!==expected.id)throw fail(401,'Please sign in again.');
+ return fresh;
+}
+async function newSession(client,user,req,{mfa=false,recovery=false}={}){
  const token=randomBytes(32).toString('hex'),old=sessionToken(req);
  if(old)await client.query('DELETE FROM sq.sessions WHERE token_hash=$1',[hash(old)]);
- await client.query("INSERT INTO sq.sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 days')",[hash(token),user.id]);
- return token;
+ const age=user.role==='admin'?ADMIN_SECONDS:DAYS*86400;
+ await client.query("INSERT INTO sq.sessions(token_hash,user_id,expires_at,auth_epoch,role_at_issue,mfa_verified,recovery_at) VALUES($1,$2,now()+($3::integer*interval '1 second'),$4,$5,$6,CASE WHEN $7::boolean THEN now() ELSE NULL END)",[hash(token),user.id,age,user.auth_epoch,user.role,mfa,recovery]);
+ return {token,age};
+}
+async function securityEvent(client,event,user=null){
+ await client.query('INSERT INTO sq.security_events(event,subject_hash) VALUES($1,$2)',[event,user?hash(user.id):null]);
+}
+async function verifyFactor(c,user,code){
+ if(!user.mfa_enabled)return {mfa:false,recovery:false};
+ const {rows}=await c.query('SELECT secret_cipher,last_step,recovery_hashes FROM sq.admin_mfa WHERE user_id=$1 FOR UPDATE',[user.id]);
+ const row=rows[0];if(!row)throw fail(503,'Administrator authentication is temporarily unavailable.');
+ const recovery=MFA.recoveryIndex(code,row.recovery_hashes);
+ if(recovery>=0){
+  const next=row.recovery_hashes.filter((_,i)=>i!==recovery);
+  await c.query('UPDATE sq.admin_mfa SET recovery_hashes=$2::text[] WHERE user_id=$1',[user.id,next]);
+  await securityEvent(c,'mfa-recovery-used',user);
+  return {mfa:true,recovery:true};
+ }
+ if(typeof code!=='string'||!/^\d{6}$/.test(code))throw fail(401,LOGIN_ERROR);
+ const seed=MFA.decryptSeed(row.secret_cipher,user.id);
+ const step=MFA.matchStep(seed,code,row.last_step);
+ if(step===null)throw fail(401,LOGIN_ERROR);
+ await c.query('UPDATE sq.admin_mfa SET last_step=$2 WHERE user_id=$1',[user.id,step]);
+ return {mfa:true,recovery:false};
+}
+async function freshCredentials(c,req,user,body,{recoveryEnrollment=false}={}){
+ const fresh=await lockedActive(c,req,user);
+ if(!fresh.username||!await verifyPassword(password(body.currentPassword),fresh.password_hash))throw fail(401,LOGIN_ERROR);
+ // A recent recovery-authenticated session can replace a lost authenticator, but cannot use
+ // this exception for password changes or destructive admin operations.
+ if(recoveryEnrollment&&fresh.mfa_enabled&&fresh.session_recovery_at&&Date.now()-new Date(fresh.session_recovery_at).getTime()<600000)return {fresh,factor:{mfa:true,recovery:true}};
+ return {fresh,factor:await verifyFactor(c,fresh,body.code)};
+}
+async function revokeAll(c,user){
+ const {rows}=await c.query('UPDATE sq.users SET auth_epoch=auth_epoch+1 WHERE id=$1 RETURNING *',[user.id]);
+ await c.query('DELETE FROM sq.sessions WHERE user_id=$1',[user.id]);
+ return rows[0];
 }
 async function tx(fn){const c=await db().connect();try{await c.query('BEGIN');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}}
 async function limit(key,max,seconds){
@@ -73,7 +125,7 @@ async function limit(key,max,seconds){
 }
 function username(v){const s=bounded(v,100).toLowerCase();if(!/^[a-z0-9_]{3,30}$/.test(s))throw fail(400,'Username must contain 3–30 letters, numbers or underscores.');return s;}
 function displayName(v){const s=bounded(v,100).normalize('NFKC');if(s.length<2||s.length>40||!/^[\p{L}\p{N} _.'-]+$/u.test(s))throw fail(400,'Enter a 2–40 character display name (letters, numbers, spaces or simple punctuation).');return s;}
-function password(v,signup=false){if(typeof v!=='string'||Buffer.byteLength(v)>128||v.length<(signup?12:1))throw fail(400,signup?'Use a password of at least 12 characters, at most 128 bytes.':'Enter your password.');return v;}
+function password(v,signup=false){if(typeof v!=='string'||Buffer.byteLength(v)>128||[...v].length<(signup?15:1))throw fail(400,signup?'Use a password or passphrase of at least 15 characters, at most 128 bytes.':'Enter your password.');return v;}
 async function passwordHash(p){const salt=randomBytes(16);const out=await derive(p,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return salt.toString('hex')+':'+out.toString('hex');}
 async function verifyPassword(p,stored){const m=typeof stored==='string'&&stored.match(/^([a-f0-9]{32}):([a-f0-9]{128})$/);const salt=m?Buffer.from(m[1],'hex'):Buffer.alloc(16);const actual=await derive(p,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return !!m&&timingSafeEqual(actual,Buffer.from(m[2],'hex'));}
 function normalizeState(input){
@@ -109,12 +161,11 @@ function mergeState(old,incoming){
  return {version:1,lessons,lessonPositions:{...(old.lessonPositions||{}),...incoming.lessonPositions},attempts:[...attempts.values()].sort((a,b)=>a.completedAt.localeCompare(b.completedAt)),theme:incoming.theme};
 }
 async function snapshot(user,client=db()){const {rows}=await client.query('SELECT state,completed_count,first_completed_at,imported_history,revision FROM sq.progress WHERE user_id=$1',[user.id]);return {user:profile(user),progress:rows[0]||{state:{version:1,lessons:{},lessonPositions:{},attempts:[],theme:'light'},completed_count:0,first_completed_at:null,imported_history:false,revision:0}};}
-async function sync(user,body){
+async function sync(user,body,req){
  if(body.accountId!==user.public_id)throw fail(409,'Account changed. Reopen your account before syncing.');
  const incoming=normalizeState(body.state);
  return tx(async c=>{
-  const locked=await c.query('SELECT * FROM sq.users WHERE id=$1 FOR UPDATE',[user.id]);
-  const fresh=locked.rows[0];if(!fresh)throw fail(401,'Account no longer exists.');
+  const fresh=await lockedActive(c,req,user);
   if((body.generation??0)!==fresh.progress_generation)throw fail(409,'Your progress was reset by an administrator. Reload your account.');
   user=fresh;
   await c.query('INSERT INTO sq.progress(user_id) VALUES($1) ON CONFLICT DO NOTHING',[user.id]);
@@ -127,19 +178,21 @@ async function sync(user,body){
  });
 }
 function originAllowed(req){
- try{const origin=new URL(req.headers.origin||'');return origin.protocol==='https:'&&origin.host===req.headers.host;}catch{return false;}
+ try{const origin=req.headers.origin;return typeof origin==='string'&&origin==='https://'+req.headers.host&&(!req.headers['sec-fetch-site']||req.headers['sec-fetch-site']==='same-origin')&&new URL(origin).protocol==='https:';}catch{return false;}
 }
 module.exports=async function handler(req,res){
  res.setHeader('Cache-Control','no-store, private');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(status,data)=>res.status(status).json(data);
+ let action=null,auditUser=null;
  try{
-  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');return send(200,{status:'ready'});}
+  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');return send(200,{status:'ready'});}
   if(req.method!=='POST')return send(405,{error:'Method not allowed.'});
-  if(!originAllowed(req)||!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))throw fail(403,'Same-origin JSON requests only.');
+  if(!originAllowed(req)||!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(String(req.headers['content-type']||'')))throw fail(403,'Same-origin JSON requests only.');
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
   if(Buffer.byteLength(raw)>2000000)throw fail(413,'Request too large. Export a local backup.');
   let b;try{b=JSON.parse(raw);}catch{throw fail(400,'Invalid JSON request.');}if(!record(b))throw fail(400,'Invalid request.');
-  const action=b.action,ip=requestIp(req),rateIp=ip||'unknown';
+  action=b.action;if(typeof action!=='string'||!/^[a-z-]{1,40}$/.test(action))throw fail(400,'Invalid action.');
+  const ip=requestIp(req),rateIp=ip||'unknown';
   if(ip){const banned=await db().query('SELECT 1 FROM sq.banned_ips WHERE ip=$1::inet',[ip]);if(banned.rows.length)throw fail(403,'This IP address is banned from Syllabus Quest cloud access.');}
   let device=tokenCookie(req,DEVICE);
   if(!device){device=randomBytes(32).toString('hex');cookie(res,device,365*86400,DEVICE);}
@@ -149,14 +202,16 @@ module.exports=async function handler(req,res){
    const {rows}=await db().query("SELECT row_number() OVER(ORDER BY p.first_completed_at,u.id) AS rank,CASE WHEN u.public_name THEN u.display_name ELSE 'Private learner' END AS name,p.first_completed_at AS completed_at,p.imported_history AS imported FROM sq.progress p JOIN sq.users u ON u.id=p.user_id WHERE p.first_completed_at IS NOT NULL ORDER BY p.first_completed_at,u.id LIMIT 50 OFFSET $1",[offset]);
    return send(200,{rows,offset});
   }
-  const user=await current(req);
+  const user=await current(req);auditUser=user;
   if(user)await rememberIp(db(),user,ip);
   if(action==='session'){
+   await limit('session-ip:'+rateIp,180,60);
    if(user)await tx(async c=>{await lockBrowser(c,device);await bindBrowser(c,device,user);});
+   else if(sessionToken(req))cookie(res,'',0);
    return send(200,user?await snapshot(user):{user:null});
   }
   if(action==='guest'||action==='register'||action==='login'){
-   await limit('auth-ip:'+rateIp,25,900);
+   await limit('auth-ip:'+rateIp,25,900);await limit('auth-browser:'+device,20,900);
    if(action==='guest'||action==='register')await limit('create-ip:'+rateIp,12,3600);
    let created;
    if(action==='guest'||action==='register'){
@@ -168,14 +223,15 @@ module.exports=async function handler(req,res){
     created=await tx(async c=>{
      await lockBrowser(c,device);
      // A live session is the authority; the browser token alone cannot sign in a registered user.
-     const sessionUser=user?(await c.query('SELECT * FROM sq.users WHERE id=$1 FOR UPDATE',[user.id])).rows[0]:null;
+     const sessionUser=user?await lockedActive(c,req,user):null;
      const owner=await browserOwner(c,device);
      let u;
      if(sessionUser?.username){
       if(!registering)throw fail(409,'You are already signed in. Sign out before switching accounts.');
-      u=sessionUser; // accidental duplicate registration in a signed-in browser
+      // Reuse only the already-authenticated session; NEVER issue a fresh admin token here.
+      return {u:sessionUser,reused:true};
      }else if(owner?.username){
-      if(!registering||!await verifyPassword(p,owner.password_hash))throw fail(409,'This browser already has a registered account. Sign in with the original username and password.');
+      if(!registering||owner.role==='admin'||owner.mfa_enabled||!await verifyPassword(p,owner.password_hash))throw fail(409,'Sign in with your original account details.');
       u=owner;
      }else{
       u=sessionUser||owner;
@@ -191,23 +247,82 @@ module.exports=async function handler(req,res){
      }
      await bindBrowser(c,device,u);
      await rememberIp(c,u,ip);
-     return {u,token:await newSession(c,u,req,res),reused:registering&&u.username!==name};
+     await securityEvent(c,registering?'registration-success':'guest-session',u);
+     return {u,...await newSession(c,u,req),reused:registering&&u.username!==name};
     });
    }else{
     const login=bounded(b.username,100).toLowerCase(),p=password(b.password);
-    if(!/^[a-z0-9_-]{3,40}$/.test(login))throw fail(401,'Incorrect username, account ID or password.');
-    await limit('login-name:'+login,10,900);
-    const {rows}=await db().query('SELECT * FROM sq.users WHERE username=$1 OR lower(public_id)=$1',[login]);const u=rows[0];
-    if(!await verifyPassword(p,u?.password_hash))throw fail(401,'Incorrect username, account ID or password.');
-    created=await tx(async c=>{await rememberIp(c,u,ip);return {u,token:await newSession(c,u,req,res)};});
+    const valid=/^[a-z0-9_-]{3,40}$/.test(login);
+    await limit('login-name:'+hash(login),10,900);
+    const {rows}=valid?await db().query('SELECT * FROM sq.users WHERE username=$1 OR lower(public_id)=$1',[login]):{rows:[]};
+    const u=rows[0];auditUser=u||null;
+    await limit('login-account:'+(u?.id||hash(login)),10,900);
+    if(!await verifyPassword(p,u?.password_hash))throw fail(401,LOGIN_ERROR);
+    created=await tx(async c=>{
+     const fresh=(await c.query('SELECT * FROM sq.users WHERE id=$1 FOR UPDATE',[u.id])).rows[0];
+     if(!fresh||fresh.password_hash!==u.password_hash)throw fail(401,LOGIN_ERROR);
+     const factor=await verifyFactor(c,fresh,b.code);
+     await rememberIp(c,fresh,ip);await securityEvent(c,'login-success',fresh);
+     return {u:fresh,...await newSession(c,fresh,req,factor)};
+    });
    }
-   const data=await snapshot(created.u);cookie(res,created.token);return send(200,{...data,reused:!!created.reused});
+   const data=await snapshot(created.u);if(created.token)cookie(res,created.token,created.age);return send(200,{...data,reused:!!created.reused});
   }
+  if(action==='logout'&&!user){cookie(res,'',0);return send(200,{ok:true});}
   if(!user)throw fail(401,'Please sign in or continue as a guest.');
   if(b.accountId!==user.public_id)throw fail(409,'Account changed. Reopen your account.');
-  if(action==='logout'){const token=sessionToken(req);if(token)await db().query('DELETE FROM sq.sessions WHERE token_hash=$1',[hash(token)]);cookie(res,'',0);return send(200,{ok:true});}
-  if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b));}
-  if(action==='privacy'){await db().query('UPDATE sq.users SET public_name=$2 WHERE id=$1',[user.id,b.publicName===true]);return send(200,{user:{...profile(user),publicName:b.publicName===true}});}
+  if(action==='logout'){
+   await tx(async c=>{await lockedActive(c,req,user);await c.query('DELETE FROM sq.sessions WHERE token_hash=$1',[hash(sessionToken(req))]);await securityEvent(c,'logout',user);});
+   cookie(res,'',0);return send(200,{ok:true});
+  }
+  if(action==='password-change'||action==='logout-all'){
+   await limit('security-account:'+user.id,8,900);await limit('security-ip:'+rateIp,25,900);
+   const newPassword=action==='password-change'?password(b.newPassword,true):null;
+   const result=await tx(async c=>{
+    const {fresh,factor}=await freshCredentials(c,req,user,b);
+    if(action==='password-change'){
+     if(b.currentPassword===newPassword)throw fail(400,'Choose a different password.');
+     await c.query('UPDATE sq.users SET password_hash=$2 WHERE id=$1',[user.id,await passwordHash(newPassword)]);
+    }
+    const changed=await revokeAll(c,fresh);
+    await securityEvent(c,action,changed);
+    return action==='password-change'?{u:changed,...await newSession(c,changed,req,factor)}:null;
+   });
+   if(!result){cookie(res,'',0);return send(200,{ok:true});}
+   cookie(res,result.token,result.age);return send(200,await snapshot(result.u));
+  }
+  if(action==='mfa-start'||action==='mfa-confirm'){
+   if(user.role!=='admin')throw fail(403,'Administrator access required.');
+   await limit('mfa-account:'+user.id,8,900);await limit('mfa-ip:'+rateIp,25,900);
+   MFA.encryptionKey(); // Fail closed if the dedicated environment key has not been provisioned.
+   if(action==='mfa-start'){
+    const seed=await tx(async c=>{
+     const {fresh}=await freshCredentials(c,req,user,b,{recoveryEnrollment:true});
+     if(fresh.role!=='admin')throw fail(403,'Administrator access required.');
+     const seed=MFA.newSeed(),encrypted=MFA.encryptSeed(seed,fresh.id);
+     await c.query("INSERT INTO sq.admin_mfa(user_id,pending_cipher,pending_session,pending_until) VALUES($1,$2,$3,now()+interval '10 minutes') ON CONFLICT(user_id) DO UPDATE SET pending_cipher=excluded.pending_cipher,pending_session=excluded.pending_session,pending_until=excluded.pending_until",[fresh.id,encrypted,hash(sessionToken(req))]);
+     await securityEvent(c,'mfa-enrollment-started',fresh);return seed;
+    });
+    return send(200,{seed,issuer:'Syllabus Quest',account:user.username});
+   }
+   const result=await tx(async c=>{
+    const fresh=await lockedActive(c,req,user);
+    if(fresh.role!=='admin')throw fail(403,'Administrator access required.');
+    const {rows}=await c.query('SELECT pending_cipher FROM sq.admin_mfa WHERE user_id=$1 AND pending_session=$2 AND pending_until>now() FOR UPDATE',[fresh.id,hash(sessionToken(req))]);
+    if(!rows[0])throw fail(409,'Enrollment expired. Start again.');
+    const seed=MFA.decryptSeed(rows[0].pending_cipher,fresh.id),step=MFA.matchStep(seed,b.code);
+    if(step===null)throw fail(401,'Incorrect authentication code.');
+    const recovery=MFA.newRecoveryCodes();
+    await c.query('UPDATE sq.admin_mfa SET secret_cipher=pending_cipher,last_step=$2,recovery_hashes=$3::text[],pending_cipher=NULL,pending_session=NULL,pending_until=NULL WHERE user_id=$1',[fresh.id,step,recovery.hashes]);
+    await c.query('UPDATE sq.users SET mfa_enabled=true WHERE id=$1',[fresh.id]);
+    const changed=await revokeAll(c,fresh);
+    await securityEvent(c,'mfa-enrollment-confirmed',changed);
+    return {u:changed,codes:recovery.codes,...await newSession(c,changed,req,{mfa:true})};
+   });
+   cookie(res,result.token,result.age);return send(200,{...await snapshot(result.u),recoveryCodes:result.codes});
+  }
+  if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b,req));}
+  if(action==='privacy'){const updated=await tx(async c=>{const fresh=await lockedActive(c,req,user);await c.query('UPDATE sq.users SET public_name=$2 WHERE id=$1',[fresh.id,b.publicName===true]);return fresh;});return send(200,{user:{...profile(updated),publicName:b.publicName===true}});}
   if(typeof action==='string'&&action.startsWith('admin-')){
 
    if(user.role!=='admin')throw fail(403,'Administrator access required.');
@@ -223,8 +338,10 @@ module.exports=async function handler(req,res){
     return send(200,{rows});
    }
    if(action==='admin-ban'||action==='admin-unban'){
+    await limit('admin-sensitive:'+user.id,8,900);
     const targetIp=validIp(b.ip);if(!targetIp)throw fail(400,'Enter a valid IPv4 or IPv6 address.');
     await tx(async c=>{
+     const {fresh}=await freshCredentials(c,req,user,b);if(fresh.role!=='admin')throw fail(403,'Administrator access required.');
      if(action==='admin-ban'){
       const protectedIp=await c.query("SELECT 1 FROM sq.users WHERE role='admin' AND last_ip=$1::inet",[targetIp]);
       if(protectedIp.rows.length||targetIp===ip)throw fail(400,'Cannot ban an administrator’s current IP.');
@@ -236,7 +353,9 @@ module.exports=async function handler(req,res){
    }
    const target=bounded(b.target,40);
    if(action==='admin-delete'||action==='admin-reset'){
+    await limit('admin-sensitive:'+user.id,8,900);
     await tx(async c=>{
+     const {fresh}=await freshCredentials(c,req,user,b);if(fresh.role!=='admin')throw fail(403,'Administrator access required.');
      const {rows}=await c.query('SELECT id,role FROM sq.users WHERE public_id=$1 FOR UPDATE',[target]);
      const victim=rows[0];if(!victim)throw fail(404,'User not found.');
      if(victim.role==='admin'||victim.id===user.id)throw fail(403,'Administrator accounts are protected.');
@@ -256,7 +375,8 @@ module.exports=async function handler(req,res){
   }
   throw fail(400,'Unknown action.');
  }catch(e){
-  if(e.code==='23505')return send(409,{error:'That username is unavailable. Choose another.'});
+  if(AUTH_FAILURES.has(action)&&(e.status===401||e.status===403||e.code==='23505')){try{await securityEvent(db(),'authentication-or-authorization-failed',auditUser);}catch{console.error('SQ security event unavailable');}}
+  if(e.code==='23505')return send(409,{error:'Could not complete registration. Sign in or choose different details.'});
   if(!e.status)console.error('SQ request failed',typeof e.code==='string'?e.code:'internal');
   return send(e.status||500,{error:e.status?e.message:'Cloud service error. Your local progress remains on this device.'});
  }
