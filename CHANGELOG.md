@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 — Progress leaderboards and assessments
+
+- Show current synced study progress and verified progress separately.
+- Rank verified finishers by completion order and other learners by verified topic count.
+- Add verifiable topic checks and server-scored examinations alongside revision practice.
+
 ## 2.1.0 — Account security and administrator protection
 
 - Added password changes, account-wide session revocation and stronger authentication.

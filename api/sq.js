@@ -185,7 +185,7 @@ module.exports=async function handler(req,res){
  const send=(status,data)=>res.status(status).json(data);
  let action=null,auditUser=null;
  try{
-  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');return send(200,{status:'ready'});}
+  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');return send(200,{status:'ready'});}
   if(req.method!=='POST')return send(405,{error:'Method not allowed.'});
   if(!originAllowed(req)||!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(String(req.headers['content-type']||'')))throw fail(403,'Same-origin JSON requests only.');
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
@@ -199,7 +199,7 @@ module.exports=async function handler(req,res){
   if(action==='leaderboard'){
    await limit('leaderboard:'+rateIp,120,60);
    const offset=Number.isInteger(b.offset)?Math.max(0,Math.min(10000,b.offset)):0;
-   const {rows}=await db().query("SELECT row_number() OVER(ORDER BY p.first_completed_at,u.id) AS rank,CASE WHEN u.public_name THEN u.display_name ELSE 'Private learner' END AS name,p.first_completed_at AS completed_at,p.imported_history AS imported FROM sq.progress p JOIN sq.users u ON u.id=p.user_id WHERE p.first_completed_at IS NOT NULL ORDER BY p.first_completed_at,u.id LIMIT 50 OFFSET $1",[offset]);
+   const {rows}=b.view==='verified'?await db().query('SELECT * FROM sq.verified_board($1)',[offset]):await db().query("SELECT row_number() OVER(ORDER BY p.first_completed_at NULLS LAST,p.completed_count DESC,p.updated_at,u.id) AS rank,CASE WHEN u.public_name THEN u.display_name ELSE 'Private learner' END AS name,p.first_completed_at AS completed_at,p.completed_count,p.imported_history AS imported FROM sq.progress p JOIN sq.users u ON u.id=p.user_id ORDER BY p.first_completed_at NULLS LAST,p.completed_count DESC,p.updated_at,u.id LIMIT 50 OFFSET $1",[offset]);
    return send(200,{rows,offset});
   }
   const user=await current(req);auditUser=user;
@@ -320,6 +320,23 @@ module.exports=async function handler(req,res){
     return {u:changed,codes:recovery.codes,...await newSession(c,changed,req,{mfa:true})};
    });
    cookie(res,result.token,result.age);return send(200,{...await snapshot(result.u),recoveryCodes:result.codes});
+  }
+  if(['verified-start','verified-submit','verified-status'].includes(action)){
+   await limit('verified:'+user.id,30,60);
+   const result=await tx(async c=>{
+    const fresh=await lockedActive(c,req,user);
+    const params=[fresh.id,fresh.progress_generation];
+    let query;
+    if(action==='verified-start'){
+     if(b.scope!=='mock'&&!topics.has(b.scope))throw fail(400,'Unknown assessment.');
+     query='SELECT sq.verified_start($1,$2,$3) AS result';params.push(b.scope);
+    }else if(action==='verified-submit'){
+     if(typeof b.attemptId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.attemptId)||!Array.isArray(b.answers)||b.answers.length>40||b.answers.some(x=>x!==null&&(!Number.isInteger(x)||x<0||x>3)))throw fail(400,'Invalid assessment submission.');
+     query='SELECT sq.verified_submit($1,$2,$3,$4::jsonb) AS result';params.push(b.attemptId,JSON.stringify(b.answers));
+    }else query='SELECT sq.verified_status($1,$2) AS result';
+    const {rows}=await c.query(query,params);return rows[0].result;
+   });
+   return send(result.error?400:200,result);
   }
   if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b,req));}
   if(action==='privacy'){const updated=await tx(async c=>{const fresh=await lockedActive(c,req,user);await c.query('UPDATE sq.users SET public_name=$2 WHERE id=$1',[fresh.id,b.publicName===true]);return fresh;});return send(200,{user:{...profile(updated),publicName:b.publicName===true}});}
