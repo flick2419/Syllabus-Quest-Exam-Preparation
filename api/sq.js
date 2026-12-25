@@ -7,6 +7,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { isIP } = require('node:net');
 const MFA=require('../server/auth');
+const {normalizeCourse}=require('../server/course-validation');
 const derive = promisify(scrypt);
 let pool;
 const COOKIE='__Host-sq_session';
@@ -14,7 +15,7 @@ const DEVICE='__Host-sq_browser';
 const DAYS=30;
 const ADMIN_SECONDS=12*3600;
 const LOGIN_ERROR='Incorrect sign-in details or authentication code.';
-const AUTH_FAILURES=new Set(['login','guest','register','password-change','logout-all','mfa-start','mfa-confirm','admin-ban','admin-unban','admin-delete','admin-reset','admin-list','admin-detail','admin-bans']);
+const AUTH_FAILURES=new Set(['login','guest','register','password-change','logout-all','mfa-start','mfa-confirm','admin-ban','admin-unban','admin-delete','admin-reset','admin-list','admin-detail','admin-bans','course-publish']);
 const catalog=JSON.parse(readFileSync(path.join(process.cwd(),'assets/data.js'),'utf8').match(/window\.SQ_DATA\s*=\s*([\s\S]*?)\s*;\s*$/)[1]);
 const topics=new Map(catalog.modules.flatMap(m=>m.topics).map(t=>[t.id,t]));
 const modules=new Set(catalog.modules.map(m=>m.id));
@@ -28,7 +29,7 @@ const date=v=>{const n=typeof v==='string'?Date.parse(v):NaN;return new Date(Num
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const authFields='accountId name username password code publicName upgradeGuest';
 const reauthFields='accountId currentPassword code newPassword target ip';
-const actionFields=Object.freeze({session:'',guest:authFields,register:authFields,login:authFields,logout:'accountId','password-change':reauthFields,'logout-all':reauthFields,'mfa-start':reauthFields,'mfa-confirm':reauthFields,'admin-list':'accountId offset search','admin-bans':'accountId','admin-detail':'accountId target','admin-ban':reauthFields,'admin-unban':reauthFields,'admin-delete':reauthFields,'admin-reset':reauthFields,leaderboard:'offset view',sync:'accountId state imported generation',privacy:'accountId publicName','verified-start':'accountId scope','verified-submit':'accountId attemptId answers','verified-status':'accountId','account-export':'accountId'});
+const actionFields=Object.freeze({session:'',guest:authFields,register:authFields,login:authFields,logout:'accountId','password-change':reauthFields,'logout-all':reauthFields,'mfa-start':reauthFields,'mfa-confirm':reauthFields,'admin-list':'accountId offset search','admin-bans':'accountId','admin-detail':'accountId target','admin-ban':reauthFields,'admin-unban':reauthFields,'admin-delete':reauthFields,'admin-reset':reauthFields,leaderboard:'offset view',sync:'accountId state imported generation',privacy:'accountId publicName','verified-start':'accountId scope','verified-submit':'accountId attemptId answers','verified-status':'accountId','account-export':'accountId','courses-list':'accountId','course-get':'accountId courseId','course-mark':'accountId courseId topicId','course-publish':'accountId course currentPassword code'});
 function validateEnvelope(b){
  if(!Object.hasOwn(actionFields,b.action))throw fail(400,'Unknown action.');
  const allowed=new Set(['action',...actionFields[b.action].split(' ')]);
@@ -36,7 +37,7 @@ function validateEnvelope(b){
   if(!allowed.has(key))throw fail(400,'Unexpected request field.');
   if(['publicName','upgradeGuest','imported'].includes(key)&&typeof value!=='boolean')throw fail(400,'Invalid boolean field.');
   if(['offset','generation'].includes(key)&&(!Number.isSafeInteger(value)||value<0))throw fail(400,'Invalid number field.');
-  if(!['action','state','answers','offset','generation','publicName','upgradeGuest','imported'].includes(key)&&(typeof value!=='string'||Buffer.byteLength(value)>256))throw fail(400,'Invalid text field.');
+  if(!['action','state','answers','course','offset','generation','publicName','upgradeGuest','imported'].includes(key)&&(typeof value!=='string'||Buffer.byteLength(value)>256))throw fail(400,'Invalid text field.');
  }
  if(b.view!==undefined&&!['study','verified'].includes(b.view))throw fail(400,'Invalid leaderboard view.');
 }
@@ -199,7 +200,7 @@ module.exports=async function handler(req,res){
  const send=(status,data)=>res.status(status).json(data);
  let action=null,auditUser=null;
  try{
-  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');return send(200,{status:'ready'});}
+  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');await db().query('SELECT sq.course_list(NULL,0) LIMIT 0');return send(200,{status:'ready'});}
   if(req.method!=='POST')return send(405,{error:'Method not allowed.'});
   if(!originAllowed(req)||!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(String(req.headers['content-type']||'')))throw fail(403,'Same-origin JSON requests only.');
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
@@ -354,9 +355,30 @@ module.exports=async function handler(req,res){
    });
    return send(result.error?400:200,result);
   }
+  if(['courses-list','course-get','course-mark','course-publish'].includes(action)){
+   await limit('courses:'+user.id,60,60);
+   if(action==='course-publish'){
+    if(user.role!=='admin')throw fail(403,'Administrator access required.');
+    await limit('course-publish:'+user.id,5,3600);
+    let course;try{course=normalizeCourse(b.course);}catch(e){throw fail(400,e.message);}
+    const result=await tx(async c=>{const {fresh}=await freshCredentials(c,req,user,b);if(fresh.role!=='admin')throw fail(403,'Administrator access required.');const {rows}=await c.query('SELECT sq.course_publish($1,$2::jsonb) AS id',[fresh.id,JSON.stringify(course)]);return rows[0];});
+    return send(200,result);
+   }
+   if(action!=='courses-list'&&(typeof b.courseId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.courseId)))throw fail(400,'Invalid course ID.');
+   const output=await tx(async c=>{
+    const fresh=await lockedActive(c,req,user);const args=[fresh.id,fresh.progress_generation];
+    if(action==='courses-list'){const {rows}=await c.query('SELECT sq.course_list($1,$2) AS result',args);return {courses:rows[0].result};}
+    args.push(b.courseId);
+    if(action==='course-mark'){
+     if(typeof b.topicId!=='string'||!/^m[0-9]+-t[0-9]+$/.test(b.topicId))throw fail(400,'Invalid topic.');
+     const {rows}=await c.query('SELECT sq.course_mark($1,$2,$3,$4) AS result',[...args,b.topicId]);if(!rows[0].result)throw fail(404,'Topic not found.');
+    }
+    const {rows}=await c.query('SELECT sq.course_get($1,$2,$3) AS result',args);if(!rows[0].result)throw fail(404,'Course not found.');return {course:rows[0].result};
+   });return send(200,output);
+  }
   if(action==='account-export'){
    await limit('export:'+user.id,3,3600);
-   const result=await tx(async c=>{const fresh=await lockedActive(c,req,user);const data=await snapshot(fresh,c);const {rows}=await c.query('SELECT sq.verified_status($1,$2) AS result',[fresh.id,fresh.progress_generation]);return {...data,verified:rows[0].result,exportedAt:new Date().toISOString()};});
+   const result=await tx(async c=>{const fresh=await lockedActive(c,req,user);const data=await snapshot(fresh,c);const {rows}=await c.query('SELECT sq.verified_status($1,$2) AS result',[fresh.id,fresh.progress_generation]);const courses=await c.query('SELECT sq.course_export($1,$2) AS result',[fresh.id,fresh.progress_generation]);return {...data,courses:courses.rows[0].result,verified:rows[0].result,exportedAt:new Date().toISOString()};});
    return send(200,result);
   }
   if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b,req));}

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url),{normalizeCourse}=require('../server/course-validation.js');
+const input={title:'Data Structures',university:'Example University',modules:[{title:'Module 1',topics:[{title:'Arrays',notes:'Plain text notes',questions:[{prompt:'Which is an array operation?',options:['Index access','None'],correct:0,explanation:'Index access retrieves an item.'}]}]}]};
+const course=normalizeCourse(input);
+assert.equal(course.modules[0].topics[0].id,'m1-t1');assert.equal(course.modules[0].topics[0].questions[0].correct,0);
+assert.throws(()=>normalizeCourse({...input,role:'admin'}));
+assert.throws(()=>normalizeCourse({...input,modules:[]}));
+assert.throws(()=>normalizeCourse({...input,title:'x'.repeat(121)}));
+const wrong=structuredClone(input);wrong.modules[0].topics[0].questions[0].correct=2;assert.throws(()=>normalizeCourse(wrong));
+const malicious=structuredClone(input);malicious.modules[0].topics[0].notes='<script>alert(1)</script>';assert.equal(normalizeCourse(malicious).modules[0].topics[0].notes,malicious.modules[0].topics[0].notes);
+console.log('Course payload schema, bounded text, option index, generated identifiers and unknown fields passed.');

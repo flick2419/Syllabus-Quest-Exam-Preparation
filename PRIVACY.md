@@ -11,3 +11,5 @@ For account and data requests, contact the project owner privately; do not post 
 ## Account export and verified assessments
 
 Settings includes an account export of your synced study records and verified assessment results. Keep the downloaded JSON private. Competitive assessments use server-generated attempts and store results separately from revision history. Contact the administrator privately for account deletion; no user records are deleted by an application update.
+
+Additional published courses store independent lesson-completion records, included in account exports. Course materials are visible to signed-in learners; open-book answers do not affect the original verified leaderboard.

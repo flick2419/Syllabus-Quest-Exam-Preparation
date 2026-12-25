@@ -167,6 +167,7 @@
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
   let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
   let checkingSession=true, sessionCheckError='';
+  let courseData=null,courseRows=null,courseError='',courseBusy=false,courseRequest=0,courseAnswers=new Map();
   let securityContext=null,securityBusy=false;
   const sessionSignalKey=STORAGE_KEY+':session-signal';
   function signalSessionChange(){try{localStorage.setItem(sessionSignalKey,String(Date.now())+'-'+Math.random());}catch{}}
@@ -239,7 +240,7 @@
     return cloudInFlight;
   }
   function activateAccount(result,importSource=null,markImported=false){
-    accountEpoch++;clearTimeout(cloudTimer);closeSecurity();offlineMode=false;adminRows=null;adminDetail=null;adminBans=[];account=result.user;sessionData=result;storageKey=accountStorage(account.id);
+    accountEpoch++;resetCourseView();clearTimeout(cloudTimer);closeSecurity();offlineMode=false;adminRows=null;adminDetail=null;adminBans=[];account=result.user;sessionData=result;storageKey=accountStorage(account.id);
     const cached=readCache(storageKey),generation=account.generation||0;
     const stale=!!cached&&(cached.cloudGeneration||0)!==generation;
     const local=stale?null:cached;
@@ -249,6 +250,7 @@
     const dialog=$('#account-dialog');if(dialog.open)dialog.close();render();scheduleCloud();
     if(route().parts[0]==='admin'&&account.admin)loadAdmin(0);
     if(route().parts[0]==='leaderboards')loadLeaderboard(0);
+    if(route().parts[0]==='courses')loadCourses();
   }
   function accountNotice(){return 'Study history is stored on our server and may be viewed by authorized administrators. Completion order uses the time our server first records all 41 lessons complete. Your username is visible only to you and administrators. Your browser is linked to its first created account; IP addresses may be recorded for abuse prevention. Choose whether your display name appears publicly.';}
   function showAccount(mode='welcome',message=''){
@@ -325,6 +327,7 @@
     const content=$('#security-dialog-content');if(content)content.innerHTML='';
   }
   function clearAccount(message=''){
+    resetCourseView();
     verifiedRun=null;verifiedAnswers=[];verifiedOwner=null;verifiedResult=null;verifiedStatus=null;
     // Preserve account-scoped cached progress; never import it into a different identity.
     clearTimeout(cloudTimer);accountEpoch++;closeSecurity();offlineMode=false;checkingSession=false;sessionCheckError='';account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;adminBans=[];adminError='';updateAccountChrome();render();showAccount('welcome',message);
@@ -435,6 +438,7 @@
       $('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;
     }
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
+    else if(p[0]==='courses'){active='/courses';crumb='Course library';content=renderCourses(p[1]);}
     else if(p[0]==='study'){active='/study';crumb='Smart Study';content=renderStudy();}
     else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
     else if(p[0]==='module'){active=`/module/${p[1]}`;const m=byModule(p[1]);crumb=m?`Module ${m.roman}`:'Module';content=m?renderModule(m):emptyState('◇','Module not found','Choose a module from the campaign map.',btn('Open campaign','go-campaign'));}
@@ -474,6 +478,41 @@
   }
 
 
+
+
+  function resetCourseView(){courseData=null;courseRows=null;courseError='';courseBusy=false;courseRequest++;courseAnswers=new Map();}
+  async function loadCourses(){
+    if(!account||route().parts[0]!=='courses')return;
+    const id=route().parts[1],epoch=accountEpoch,seq=++courseRequest;courseError='';
+    try{const r=await requestCloud(id?'course-get':'courses-list',{accountId:account.id,...(id?{courseId:id}:{})});if(epoch!==accountEpoch||seq!==courseRequest)return;if(id)courseData=r.course;else courseRows=r.courses;}
+    catch(e){if(epoch!==accountEpoch||seq!==courseRequest)return;courseError=e.message;}
+    if(route().parts[0]==='courses'&&route().parts[1]===id)render();
+  }
+  function renderCourses(id){
+    const head=pageHead('MULTI-COURSE LEARNING','Course library','The original Engineering Reports course and its competitive leaderboard are unchanged. Additional courses use independent study progress and open-book practice.');
+    if(!account)return head+emptyState('▤','Sign in to access courses','New course content and progress require an online session.');
+    const error=courseError?'<div class="notice warning">'+escapeHTML(courseError)+'</div>':'';
+    if(id){
+      if(courseData?.id!==id)return head+error+'<p class="muted">Loading course…</p><button class="btn secondary" data-route="/courses">Back to library</button>';
+      const c=courseData,total=c.content.modules.reduce((n,m)=>n+m.topics.length,0);
+      return pageHead(escapeHTML(c.university),escapeHTML(c.title),c.completed.length+' / '+total+' topics completed','<button class="btn secondary" data-route="/courses">Back to library</button>')+error+
+        '<div class="card card-pad" style="margin-bottom:15px">'+progressBar(Math.round(100*c.completed.length/total))+'<p class="section-sub">Separate study progress · not part of verified competition</p></div>'+
+        c.content.modules.map(m=>`<section class="card card-pad custom-module"><h2 class="section-heading">${escapeHTML(m.title)}</h2>${m.topics.map(t=>`<details class="custom-topic"><summary>${escapeHTML(t.title)} ${c.completed.includes(t.id)?'✓':''}</summary><p class="custom-notes">${escapeHTML(t.notes)}</p><button class="btn small secondary" data-action="course-mark" data-topic="${escapeHTML(t.id)}" ${c.completed.includes(t.id)?'disabled':''}>${c.completed.includes(t.id)?'Completed':'Mark complete'}</button>${t.questions.map(q=>{const key=c.id+':'+t.id+':'+q.id,selected=courseAnswers.get(key);return `<div class="custom-question"><strong>${escapeHTML(q.prompt)}</strong><div class="custom-options">${q.options.map((o,i)=>`<button class="option ${selected===i?'selected':''}" data-action="course-answer" data-topic="${escapeHTML(t.id)}" data-question="${escapeHTML(q.id)}" data-index="${i}">${escapeHTML(o)}</button>`).join('')}</div><p class="custom-feedback" data-feedback="${escapeHTML(key)}" aria-live="polite">${selected===undefined?'':(selected===q.correct?'Correct. ':'Incorrect. ')+escapeHTML(q.explanation)}</p></div>`;}).join('')}</details>`).join('')}</section>`).join('');
+    }
+    const example=JSON.stringify({title:'Example course',university:'Example university',modules:[{title:'Module 1',topics:[{title:'Topic 1',notes:'Write the lesson notes here.',questions:[{prompt:'Example question?',options:['Option A','Option B'],correct:0,explanation:'Explain why option A is correct.'}]}]}]},null,2);
+    const builder=account.admin?`<section class="card card-pad custom-module"><h2 class="section-heading">Publish a course</h2><p class="section-sub">Provide content you own or have permission to share. Published courses are visible to all signed-in learners; their practice answers are not confidential. Publishing creates a new course without editing existing content.</p><form id="course-publish-form" class="account-form"><div class="field"><label for="course-json">Course JSON (correct uses zero-based option index)</label><textarea id="course-json" rows="12" required placeholder="${escapeHTML(example)}"></textarea></div><button type="button" class="btn secondary" data-action="course-template">Insert example template</button><div class="field"><label for="course-password">Current administrator password</label><input id="course-password" type="password" autocomplete="current-password" required></div>${account.mfaEnabled?'<div class="field"><label for="course-code">Authenticator or recovery code</label><input id="course-code" autocomplete="one-time-code" required></div>':''}<button class="btn" type="submit">Publish new course</button></form></section>`:'';
+    return head+error+`<div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Engineering Reports and Research Publishing</h2><p>Original study campaign · 41 topics · 282 revision questions</p><button class="btn" data-route="/campaign">Open original course</button></div>${(courseRows||[]).map(c=>`<div class="card card-pad"><h2 class="section-heading">${escapeHTML(c.title)}</h2><p>${escapeHTML(c.university)} · ${Number(c.completed)||0} topics completed</p><button class="btn" data-route="/courses/${escapeHTML(c.id)}">Open course</button></div>`).join('')}</div>${courseRows===null?'<p class="muted">Loading additional courses…</p>':courseRows.length===0?'<p class="muted">No additional courses have been published yet.</p>':''}${builder}`;
+  }
+  async function publishCourse(e){
+    e.preventDefault();if(courseBusy||!account?.admin)return;
+    let course;try{course=JSON.parse($('#course-json').value);}catch{toast('Enter valid course JSON.','error');return;}
+    if(!confirm('Publish this course to all signed-in learners?'))return;
+    const epoch=accountEpoch,button=e.target.querySelector('button[type=submit]');courseBusy=true;button.disabled=true;
+    const password=$('#course-password'),code=$('#course-code'),currentPassword=password.value,authCode=code?.value;password.value='';if(code)code.value='';
+    try{const r=await requestCloud('course-publish',{accountId:account.id,course,currentPassword,code:authCode});if(epoch!==accountEpoch)return;toast('Course published.','success');go('/courses/'+r.id);}
+    catch(e){if(epoch===accountEpoch)toast(e.message,'error');}
+    finally{if(epoch===accountEpoch)courseBusy=false;button.disabled=false;}
+  }
 
   function renderActivityDashboard(){
     const m=learning.activity(state),a=studyAnalysis();
@@ -682,6 +721,9 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
+    if(a==='course-template'&&account?.admin){const field=$('#course-json');if(!field.value||confirm('Replace your current draft with the example?'))field.value=field.placeholder;return;}
+    if(a==='course-mark'&&account&&courseData&&!courseBusy){const epoch=accountEpoch,id=courseData.id,openTopics=$$('.custom-topic').map(n=>n.open);courseBusy=true;el.disabled=true;requestCloud('course-mark',{accountId:account.id,courseId:id,topicId:el.dataset.topic}).then(r=>{if(epoch!==accountEpoch||route().parts[1]!==id)return;courseData=r.course;render();$$('.custom-topic').forEach((n,i)=>n.open=!!openTopics[i]);}).catch(e=>{if(epoch===accountEpoch)toast(e.message,'error');}).finally(()=>{if(epoch===accountEpoch)courseBusy=false;el.disabled=false;});return;}
+    if(a==='course-answer'&&courseData){const t=courseData.content.modules.flatMap(m=>m.topics).find(t=>t.id===el.dataset.topic),q=t?.questions.find(q=>q.id===el.dataset.question),i=Number(el.dataset.index);if(!q||!Number.isInteger(i)||i<0||i>=q.options.length)return;courseAnswers.set(courseData.id+':'+t.id+':'+q.id,i);const card=el.closest('.custom-question');card.querySelectorAll('.custom-options button').forEach(b=>b.classList.toggle('selected',b===el));card.querySelector('.custom-feedback').textContent=(i===q.correct?'Correct. ':'Incorrect. ')+q.explanation;return;}
     if(a==='daily-challenge'){return beginBattle('daily',{questionIds:studyAnalysis().revision.slice(0,10),label:'Daily challenge · '+learning.dayKey()});}
     if(a==='smart-revision'){const ids=studyAnalysis().revision.slice(0,15);return beginBattle('practice',{questionIds:ids,label:'Personalized revision'});}
     if(a==='smart-plan'){const date=$('#smart-date')?.value,minutes=Number($('#smart-minutes')?.value),target=Number($('#smart-target')?.value);const p=learning.preferences({examDate:date,minutes,target});if(!p.examDate||p.examDate<=learning.dayKey()||p.minutes!==minutes||p.target!==target){toast('Choose a future date, 25–240 minutes and 1–40 target marks.','error');return;}state.studyPlan=p;saveLocal();render();return;}
@@ -779,14 +821,14 @@
     }
   });
   document.addEventListener('keydown',e=>{if(e.target.id==='bank-query'&&e.key==='Enter'){e.preventDefault();readBankFilters();bankPage=0;render();}});
-  document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);else if(e.target.id==='security-form')submitSecurity(e);});
+  document.addEventListener('submit',e=>{if(e.target.id==='account-form')submitAccount(e);else if(e.target.id==='security-form')submitSecurity(e);else if(e.target.id==='course-publish-form')publishCourse(e);});
   $('#account-dialog').addEventListener('cancel',e=>{if(!account&&!offlineMode)e.preventDefault();});
   $('#security-dialog').addEventListener('cancel',e=>{if(securityBusy){e.preventDefault();return;}closeSecurity();});
   window.addEventListener('storage',e=>{if(e.key===sessionSignalKey)refreshIdentity();});
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
   window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open&&!$('#security-dialog').open){cloudPending=true;flushCloud();}});
   window.setInterval?.(()=>{if(route().parts[0]==='leaderboards'&&!document.hidden)loadLeaderboard(leaderboardOffset);},60000);
-  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
+  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='courses')loadCourses();if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.
   document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';
