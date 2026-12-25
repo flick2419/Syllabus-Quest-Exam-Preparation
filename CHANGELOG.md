@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0 — Personal learning dashboard
+
+- Added study streaks, personal XP levels, activity heatmap, daily challenges and weekly accuracy.
+- Expanded milestones, keeping personal rewards separate from verified rankings.
+
 ## 3.0.0 — Smart Study
 
 - Added advisory topic mastery, distinct question coverage, spaced review, adaptive practice and a device-local exam planner.

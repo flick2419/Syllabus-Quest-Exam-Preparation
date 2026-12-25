@@ -60,5 +60,18 @@
     }
     return {valid:true,days,available,remaining:tasks.length-i,total:tasks.length,capacity:available*perDay,target:p.target,minutes:p.minutes};
   }
-  globalThis.SQ_LEARNING=Object.freeze({analyze,plan,preferences,dayKey});
+  function activity(state,now=Date.now()){
+    const today=dayKey(now),todayTime=dateValue(today),days=new Map(),seen=new Set();
+    const bucket=time=>{const timeNum=Date.parse(time);if(!Number.isFinite(timeNum)||timeNum>now)return null;const key=dayKey(timeNum);if(!days.has(key))days.set(key,{lessons:0,attempts:0,answered:0,correct:0});return days.get(key);};
+    for(const l of Object.values(state?.lessons||{}))if(l?.completed===true){const d=bucket(l.completedAt);if(d)d.lessons++;}
+    for(const a of Array.isArray(state?.attempts)?state.attempts:[]){if(!a?.id||seen.has(a.id)||!Array.isArray(a.answers))continue;seen.add(a.id);const d=bucket(a.completedAt);if(!d)continue;d.attempts++;const answered=a.answers.filter(x=>x&&Array.isArray(x.selected)&&x.selected.length);d.answered+=answered.length;d.correct+=answered.filter(x=>x.correct===true).length;}
+    let streak=0,offset=days.has(today)?0:1;while(days.has(dayKey(todayTime-offset*DAY))){streak++;offset++;}
+    let longest=0,run=0,last=null;for(const key of [...days.keys()].sort()){const time=dateValue(key);run=last!==null&&time-last===DAY?run+1:1;longest=Math.max(longest,run);last=time;}
+    const heatmap=Array.from({length:84},(_,i)=>{const date=dayKey(todayTime-(83-i)*DAY),d=days.get(date);return {date,count:d?d.lessons+d.attempts:0};});
+    const week=Array.from({length:7},(_,i)=>{const date=dayKey(todayTime-(6-i)*DAY),d=days.get(date);return {date,answered:d?.answered||0,accuracy:d?.answered?Math.round(d.correct/d.answered*100):null};});
+    const xp=Object.values(state?.lessons||{}).filter(l=>l?.completed===true).length*10+[...days.values()].reduce((n,d)=>n+d.attempts*5+d.correct,0);
+    const level=Math.floor(xp/100)+1,rank=level>=20?'Grandmaster':level>=12?'Expert':level>=6?'Scholar':level>=3?'Explorer':'Beginner';
+    return {streak,longest,heatmap,week,xp,level,rank,nextXP:level*100,challengeDone:(state?.attempts||[]).some(a=>a?.kind==='daily'&&Array.isArray(a.answers)&&a.answers.length===10&&Number.isFinite(Date.parse(a.completedAt))&&dayKey(Date.parse(a.completedAt))===today)};
+  }
+  globalThis.SQ_LEARNING=Object.freeze({analyze,plan,preferences,dayKey,activity});
 })();
