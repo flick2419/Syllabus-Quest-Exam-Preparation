@@ -201,3 +201,29 @@ let adminSession=d.sessions.get(hash(cookie(signedOutAdmin)));assert.ok(adminSes
 adminSession.activity=now()-31*60000;assert.equal(check(await request(signedOutAdmin,'session')).user,null);
 assert.ok(d.events.some(x=>x.event==='mfa-enrollment-confirmed')&&d.events.some(x=>x.event==='authentication-or-authorization-failed'));
 console.log('PASS endpoint simulation: optional enrollment, failed verification, TOTP replay rejection, recovery consumption/re-enrollment, admin step-up, and admin inactivity expiry');
+
+check(await request(a,'session',{}, {'content-length':'2000001'}),413);
+check(await request(a,'session',{}, {'content-length':'12,12'}),400);
+const originalQuery=fake.query;
+let probes=0,offline=false,clock=10000;
+context.Date=class extends Date{static now(){return clock;}};
+fake.query=async sql=>{
+ probes++;
+ assert.ok(sql.includes('sq.verified_board')&&sql.includes('sq.group_list')&&sql.includes('LIMIT 0'));
+ if(offline)throw Error('synthetic outage');
+ return {rows:[]};
+};
+async function health(){
+ let status;
+ await handler({method:'GET',headers:{}},{setHeader(){},status(n){status=n;return this;},json(v){assert.equal(v.status,status===200?'ready':'unavailable');}});
+ return status;
+}
+assert.deepEqual(await Promise.all([health(),health(),health()]),[200,200,200]);
+assert.equal(await health(),200);assert.equal(probes,1);
+clock+=5001;offline=true;
+assert.equal(await health(),503);assert.equal(await health(),503);assert.equal(probes,2);
+clock+=1001;offline=false;
+assert.equal(await health(),200);assert.equal(probes,3);
+fake.query=originalQuery;
+console.log('Readiness coalescing, expiry, outage recovery and body limits passed.');
+check(await request(a,'session',{extra:'x'.repeat(2000001)},{'content-length':'10'}),413);
