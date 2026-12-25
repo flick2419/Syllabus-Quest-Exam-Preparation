@@ -1,0 +1,9 @@
+# Privacy and study data
+
+Syllabus Quest stores chosen display names, registered usernames, study progress, quiz attempts, timestamps and account activity needed for synchronization and moderation. Passwords are not stored in plaintext. IP addresses may be retained for abuse prevention. Public display names are opt-in; other learners are shown a private learner label.
+
+Authorized administrators can view account names, identifiers, progress and moderation information. Passwords, session tokens, authenticator secrets and recovery codes are not displayed to administrators.
+
+The app saves progress on your device and synchronizes signed-in accounts. Unfinished battles and manually tagged paper metadata remain local. Export a backup of needed local progress before clearing browser data. Sign out on shared devices and clear site data only after verifying that needed progress has synced. Local storage must not be treated as an encrypted vault.
+
+For account and data requests, contact the project owner privately; do not post personal information, private backups or credentials publicly.

@@ -42,3 +42,8 @@ Desktop.ini
 !.vscode/extensions.json
 *.swp
 *.swo
+
+# Internal operational records belong in the private companion repository.
+/docs/
+/db/
+/internal/
