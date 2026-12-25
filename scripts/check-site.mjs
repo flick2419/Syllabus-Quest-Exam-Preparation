@@ -130,7 +130,7 @@ const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textCon
 const cache=new Map();
 const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,SQ_LEARNING:ctx.SQ_LEARNING,SQ_STUDY_LAB:ctx.SQ_STUDY_LAB,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
 const clientSource=app.slice(0,app.indexOf("  document.addEventListener('click'"))+
-  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderLab,renderCourses,setCourse:c=>{courseData=c;},renderStudy,renderStudySummary,renderActivityDashboard,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
+  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderGroups,setGroup:g=>{groupData=g;},renderLab,renderCourses,setCourse:c=>{courseData=c;},renderStudy,renderStudySummary,renderActivityDashboard,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
 runInNewContext(clientSource,clientContext);
 const client=clientContext.test;
 client.setOffline();
@@ -138,6 +138,7 @@ assert(client.renderStudy().includes('Readiness estimate')&&client.renderStudy()
 assert(client.renderStudySummary().includes('Open Smart Study'),'Dashboard recommendation missing');
 assert(client.renderActivityDashboard().includes('Day streak')&&client.renderActivityDashboard().includes('Daily challenge'),'Activity dashboard missing');
 assert(client.renderCourses().includes('Sign in to access courses'),'Offline course view must not pretend access');
+assert(client.renderGroups().includes('Registered account required'),'Groups must require registration');
 assert(client.renderLab().includes('Ask your sources')&&client.renderLab().includes('Past-paper topic matches'),'Study Lab missing');
 assert((client.renderNotes().match(/class="card bank-card"/g)||[]).length===45,'Notes tab did not render exactly 45 source questions');
 client.beginBattle('notes',{label:'Notes run'});
@@ -159,6 +160,8 @@ client.setAdmin({public_id:'SQ-LEARNER',username:'learner',display_name:'Learner
 client.setCourse({id:'synthetic',title:'<img src=x>',university:'Test',completed:[],content:{modules:[{title:'M',topics:[{id:'m1-t1',title:'T',notes:'<script>alert(1)</script>',questions:[{id:'q1',prompt:'<img src=x>',options:['A','B'],correct:0,explanation:'Safe'}]}]}]}});
 const custom=client.renderCourses('synthetic');
 assert(custom.includes('&lt;script&gt;')&&!custom.includes('<script>')&&custom.includes('&lt;img'),'Course content must render as escaped plain text');
+client.setGroup({id:'synthetic',name:'<script>alert(1)</script>',course:'Test',courseId:null,owner:false,total:41,members:[{name:'Private learner',completed:4},{name:'<img src=x>',completed:9}]});
+const groups=client.renderGroups('synthetic');assert(groups.includes('&lt;script&gt;')&&groups.includes('Private learner')&&groups.includes('4 / 41')&&!groups.includes('<script>'),'Group rendering/privacy failure');
 const adminHtml=client.renderAdmin();
 for(const marker of ['@learner','admin-reset','admin-delete','admin-ban'])assert(adminHtml.includes(marker),'Admin panel missing '+marker);
 assert(api.includes('user.role!==\'admin\'')&&api.includes("victim.role==='admin'")&&api.includes('progress_generation=progress_generation+1'),'Moderation safeguards absent');

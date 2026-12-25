@@ -34,7 +34,7 @@ console.log('PASS TOTP RFC vectors, encryption and AAD, tamper detection, replay
 // The handler is executed unmodified against an in-memory transaction adapter. This verifies handler
 // control flow and request/response boundaries; PostgreSQL native privilege checks are separate.
 let seq=0;
-let d={users:new Map(),sessions:new Map(),browser:new Map(),mfa:new Map(),progress:new Map(),events:[],rates:new Map(),bans:new Set()};
+let d={users:new Map(),sessions:new Map(),browser:new Map(),mfa:new Map(),progress:new Map(),groups:new Map(),events:[],rates:new Map(),bans:new Set()};
 let backup;
 function addUser({username=null,name='Synthetic Learner',passwordHash=null,role='student'}={}){
  const id='test-'+(++seq),u={id,public_id:'SQ-TEST-'+seq,username,display_name:name,password_hash:passwordHash,role,public_name:false,auth_epoch:0,progress_generation:0,mfa_enabled:false};
@@ -69,6 +69,11 @@ const fake={
   if(sql.startsWith('DELETE FROM sq.sessions WHERE token_hash=')){d.sessions.delete(args[0]);return asRows();}
   if(sql.startsWith('DELETE FROM sq.sessions WHERE user_id=')){for(const [k,s] of d.sessions)if(s.user_id===args[0])d.sessions.delete(k);return asRows();}
   if(sql.startsWith('INSERT INTO sq.sessions')){const [token,user_id,age,auth_epoch,role,mfa,recovery]=args;const u=requireUser(user_id);assert.equal(auth_epoch,u.auth_epoch);assert.equal(role,u.role);assert.ok(!u.mfa_enabled||mfa);d.sessions.set(token,{user_id,exp:now()+age*1000,activity:now(),started:now(),auth_epoch,role,mfa,recovery_at:recovery?now():null});return asRows();}
+  if(sql.startsWith('SELECT sq.group_list'))return asRows([{result:[...d.groups.values()].filter(g=>g.owner===args[0]).map(g=>({id:g.id,name:g.name}))}]);
+  if(sql.startsWith('SELECT sq.group_create')){const [owner,name,course,inviteHash]=args;assert.match(inviteHash,/^[a-f0-9]{64}$/);const id='12345678-1234-1234-1234-123456789abc';d.groups.set(id,{id,owner,name,course,inviteHash});return asRows([{result:id}]);}
+  if(sql.startsWith('SELECT sq.group_get')){const g=d.groups.get(args[1]);return asRows([{result:g?.owner===args[0]?{id:g.id,name:g.name,members:[{name:'You',completed:0}]}:null}]);}
+  if(sql.startsWith('SELECT sq.group_rotate')){const g=d.groups.get(args[1]);if(!g||g.owner!==args[0])return asRows([{result:false}]);g.inviteHash=args[2];return asRows([{result:true}]);}
+
   if(sql.startsWith('SELECT sq.course_export'))return asRows([{result:[]}]);
   if(sql.startsWith('SELECT sq.verified_status'))return asRows([{result:{topics:[],mockResults:[]}}]);
   if(sql.startsWith('SELECT state,completed_count'))return asRows(d.progress.has(args[0])?[copy(d.progress.get(args[0]))]:[]);
@@ -109,6 +114,7 @@ function request(j,action,body={},headers={}){
 function check(r,s=200){assert.equal(r.status,s,JSON.stringify(r.data));return r.data;}
 const a=jar(),b=jar(),adminJar=jar(),other=jar();
 check(await request(a,'session'));const guest=check(await request(a,'guest',{name:'Synthetic Guest'})).user;
+check(await request(a,'groups-list',{accountId:guest.id}),403);
 assert.equal(guest.kind,'guest');assert.equal(check(await request(a,'session')).user.id,guest.id);
 d.progress.set([...d.users.values()][0].id,{state:{lessons:{},attempts:[]},completed_count:0});
 const registered=check(await request(a,'register',{name:'Synthetic User',username:'synthetic_learner',password:p1})).user;
@@ -132,6 +138,17 @@ assert.equal(nonexistent.status,wrong.status);assert.equal(nonexistent.data.erro
 check(await request(a,'admin-bans',{accountId:registered.id}),403);
 check(await request(a,'course-publish',{accountId:registered.id,course:{},currentPassword:p2}),403);
 check(await request(a,'course-get',{accountId:'SQ-OTHER',courseId:'12345678-1234-1234-1234-123456789abc'}),409);
+check(await request(a,'group-get',{accountId:'SQ-OTHER',groupId:'12345678-1234-1234-1234-123456789abc'}),409);
+check(await request(a,'group-join',{accountId:registered.id,inviteCode:'invalid'}),400);
+const collaborative=check(await request(a,'group-create',{accountId:registered.id,name:'Synthetic cohort',courseId:'original'}));
+assert.match(collaborative.inviteCode,/^[a-f0-9]{48}$/);
+assert.equal(d.groups.get(collaborative.id).inviteHash,hash(collaborative.inviteCode));
+assert.ok(!JSON.stringify(check(await request(a,'groups-list',{accountId:registered.id}))).includes(collaborative.inviteCode));
+const detail=check(await request(a,'group-get',{accountId:registered.id,groupId:collaborative.id}));assert.equal(detail.group.members[0].name,'You');
+const rotated=check(await request(a,'group-rotate',{accountId:registered.id,groupId:collaborative.id}));
+assert.notEqual(rotated.inviteCode,collaborative.inviteCode);assert.equal(d.groups.get(collaborative.id).inviteHash,hash(rotated.inviteCode));
+console.log('PASS group invitation hashing, non-exposure and account binding');
+
 const exported=check(await request(a,'account-export',{accountId:registered.id}));
 assert.equal(exported.user.id,registered.id);assert.ok(exported.verified);assert.ok(!JSON.stringify(exported).includes('password_hash'));
 check(await request(a,'account-export',{accountId:'SQ-OTHER'}),409);

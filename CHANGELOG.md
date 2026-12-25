@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.0 — Collaborative study foundation
+
+- Added invite-only course-specific study groups, group progress, owner invite rotation and member leave/archive controls.
+- Added university/course filtering and shareable course links.
+- Original verified leaderboard remains independent; group progress reflects study completion only.
+
 ## 3.4.0 — Installable mobile study app
 
 - Added PWA manifest, icons, install guidance and an offline public application cache.
