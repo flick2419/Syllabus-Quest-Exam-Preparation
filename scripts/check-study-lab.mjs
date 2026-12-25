@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const ctx={};runInNewContext(readFileSync('assets/study-lab.js','utf8'),ctx);const lab=ctx.SQ_STUDY_LAB;
+const docs=[{id:'one',name:'Methods notes',kind:'notes',text:'Research methodology provides systematic steps to collect and analyze relevant evidence. Sampling techniques support reliable data collection.'},{id:'two',name:'Past paper',kind:'pyq',text:'Explain research methodology and systematic data collection.'}];
+assert.equal(lab.normalizeDocs([...docs,docs[0]]).length,2);
+assert.equal(lab.normalizeDocs([{id:'bad',name:'Bad',text:'x'.repeat(120001)}]).length,0);
+assert.equal(lab.retrieve(docs,'nonexistent-special').length,0);
+const matches=lab.retrieve(docs,'research methodology');assert.ok(matches.length>0);assert.ok(matches.every(r=>docs.find(d=>d.id===r.docId).text.includes(r.text)));
+const exercises=lab.exercise(docs);assert.ok(exercises.length>0);assert.ok(exercises.every(e=>e.prompt.includes('____')&&e.excerpt.includes(e.answer)));
+const paper=lab.pyqMatches(docs,[{id:'t1',title:'Research methodology'},{id:'t2',title:'Unrelated topic'}]);assert.equal(paper.length,1);assert.equal(paper[0].count,1);
+console.log('Study Lab: bounded sources, extractive evidence, no-match handling, source-grounded recall, past-paper file matches passed.');

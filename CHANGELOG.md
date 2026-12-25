@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0 — Source-based Study Lab
+
+- Added local text/Markdown ingestion, extractive source search, source-word recall exercises and past-paper topic keyword matches.
+- No documents are uploaded and no generative model or predicted marks are claimed.
+
 ## 3.2.0 — Course library foundation
 
 - Added independently published courses, bounded administrator course authoring, lesson notes, open-book MCQs and separate synced completion records.

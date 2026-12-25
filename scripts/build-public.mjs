@@ -11,6 +11,7 @@ const files = [
   'assets/data.js',
   'assets/question-selection.js',
   'assets/learning.js',
+  'assets/study-lab.js',
   'assets/app.js'
 ];
 rmSync(out, { recursive: true, force: true });

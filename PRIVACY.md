@@ -13,3 +13,5 @@ For account and data requests, contact the project owner privately; do not post 
 Settings includes an account export of your synced study records and verified assessment results. Keep the downloaded JSON private. Competitive assessments use server-generated attempts and store results separately from revision history. Contact the administrator privately for account deletion; no user records are deleted by an application update.
 
 Additional published courses store independent lesson-completion records, included in account exports. Course materials are visible to signed-in learners; open-book answers do not affect the original verified leaderboard.
+
+Study Lab document text is processed locally and not sent to the server. Source text may be included in local backup exports; remove it from Study Lab or clear browser data to delete local copies.

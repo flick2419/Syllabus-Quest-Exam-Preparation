@@ -34,3 +34,6 @@ assert.equal(m.streak,2);assert.equal(m.longest,2);assert.equal(m.xp,16);assert.
 assert.equal(activity(events,date+3*86400000).streak,0);assert.equal(activity({},date).level,1);
 assert.equal(activity({attempts:[{...attempt('challenge',date,Array(10).fill({questionId:'q1',selected:[1],correct:true})),kind:'daily'}]},date).challengeDone,true);
 console.log('Personal activity streak, heatmap, XP and accuracy checks passed.');
+
+const adaptive=ctx.SQ_LEARNING.adaptiveMock(data,{},date);assert.equal(new Set(adaptive).size,40);for(const m of data.modules)assert.equal(adaptive.filter(id=>data.questions.find(q=>q.id===id).moduleId===m.id).length,10);
+console.log('Adaptive mock: 40 unique questions, 10 per module passed.');
