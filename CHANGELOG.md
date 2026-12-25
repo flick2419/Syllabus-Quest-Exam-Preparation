@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.0 — Installable mobile study app
+
+- Added PWA manifest, icons, install guidance and an offline public application cache.
+- Private API responses and account data are excluded from service-worker caching.
+
 ## 3.3.0 — Source-based Study Lab
 
 - Added local text/Markdown ingestion, extractive source search, source-word recall exercises and past-paper topic keyword matches.
