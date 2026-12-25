@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.0 — Regression and security verification
+
+- Expanded automated leaderboard, account-isolation, request-boundary and assessment-rendering checks.
+- Revalidated production configuration and isolated database assessment behavior.
+
 ## 2.3.0 — Dependency and privacy maintenance
 
 - Added locked dependency installation, automated advisory checks and secret-pattern scanning.

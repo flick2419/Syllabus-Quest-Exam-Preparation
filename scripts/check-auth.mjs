@@ -137,6 +137,13 @@ check(await request(a,'privacy',{accountId:registered.id,publicName:'true'}),400
 check(await request(a,'leaderboard',{offset:-1}),400);
 check(await request(a,'leaderboard',{view:'unknown'}),400);
 check(await request(a,'verified-start',{accountId:registered.id,scope:'m1-t1',score:40}),400);
+check(await request(a,'verified-start',{accountId:registered.id,scope:'nonexistent'}),400);
+check(await request(a,'verified-status',{accountId:'SQ-OTHER'}),409);
+check(await request(a,'verified-submit',{accountId:registered.id,attemptId:'invalid',answers:[0]}),400);
+check(await request(a,'verified-submit',{accountId:registered.id,attemptId:'12345678-1234-1234-1234-123456789abc',answers:[4]}),400);
+const globalBucket=hash('api-ip:192.0.2.10'),originalHits=d.rates.get(globalBucket);
+d.rates.set(globalBucket,360);check(await request(a,'session'),429);d.rates.set(globalBucket,originalHits);
+
 console.log('PASS request envelope, mass assignment, account export isolation and response filtering');
 
 check(await request(a,'password-change',{accountId:'SQ-OTHER',currentPassword:p2,newPassword:p1}),409);
