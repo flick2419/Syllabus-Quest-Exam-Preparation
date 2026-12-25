@@ -6,7 +6,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node scripts/check-site.mjs && node scripts/check-auth.mjs"
+    "test": "node scripts/check-site.mjs && node scripts/check-auth.mjs && node scripts/check-public-build.mjs",
+    "build": "node scripts/build-public.mjs"
   },
   "dependencies": {
     "pg": "8.23.1"
