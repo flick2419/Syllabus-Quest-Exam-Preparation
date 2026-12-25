@@ -8,7 +8,7 @@ const handlers={},stored=new Map(),deleted=[],installed=[];let available=true,he
 const origin='https://test.invalid';
 const req=(path,method='GET',mode='cors')=>({url:new URL(path,origin).href,method,mode});
 const cache={addAll:async files=>{installed.push(...files.map(f=>new URL(f.url).pathname));},match:async r=>stored.get(typeof r==='string'?new URL(r,origin).href:r.url),put:async(r,v)=>{writes++;stored.set(r.url,v);}};
-const ctx={self:{location:{origin},clients:{claim:async()=>{}},addEventListener:(name,fn)=>handlers[name]=fn},URL,Set,Request:class{constructor(path){Object.assign(this,req(path));}},Response,fetch:async request=>{if(!available)throw Error('offline');return {ok:true,type:'basic',headers:{get:()=>header},clone:()=>({cached:true})};},caches:{open:async()=>cache,keys:async()=>['sq-public-old','different-app','sq-public-v3.4.0'],delete:async k=>deleted.push(k)}};
+const ctx={self:{location:{origin},clients:{claim:async()=>{}},addEventListener:(name,fn)=>handlers[name]=fn},URL,Set,Request:class{constructor(path){Object.assign(this,req(path));}},Response,fetch:async request=>{if(!available)throw Error('offline');return {ok:true,type:'basic',headers:{get:()=>header},clone:()=>({cached:true})};},caches:{open:async()=>cache,keys:async()=>['sq-public-old','different-app','sq-public-v4.0.0'],delete:async k=>deleted.push(k)}};
 runInNewContext(readFileSync('sw.js','utf8'),ctx);
 let pending;handlers.install({waitUntil:p=>pending=p});await pending;
 assert.ok(installed.includes('/assets/data.js')&&installed.includes('/manifest.webmanifest'));assert.ok(installed.every(p=>!p.startsWith('/api/')));

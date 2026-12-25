@@ -171,6 +171,7 @@
   let checkingSession=true, sessionCheckError='';
   let installPrompt=null,offlineReady=false;
   let labQuery='',labResults=[],labExercise=[],labRevealed=new Set();
+  let groupRows=null,groupData=null,groupCourses=[],groupError='',groupBusy=false,groupRequest=0,groupInvite=null,courseFilter='';
   let courseData=null,courseRows=null,courseError='',courseBusy=false,courseRequest=0,courseAnswers=new Map();
   let securityContext=null,securityBusy=false;
   const sessionSignalKey=STORAGE_KEY+':session-signal';
@@ -255,6 +256,7 @@
     if(route().parts[0]==='admin'&&account.admin)loadAdmin(0);
     if(route().parts[0]==='leaderboards')loadLeaderboard(0);
     if(route().parts[0]==='courses')loadCourses();
+    if(route().parts[0]==='groups')loadGroups();
   }
   function accountNotice(){return 'Study history is stored on our server and may be viewed by authorized administrators. Completion order uses the time our server first records all 41 lessons complete. Your username is visible only to you and administrators. Your browser is linked to its first created account; IP addresses may be recorded for abuse prevention. Choose whether your display name appears publicly.';}
   function showAccount(mode='welcome',message=''){
@@ -442,6 +444,7 @@
       $('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;
     }
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
+    else if(p[0]==='groups'){active='/groups';crumb='Study groups';content=renderGroups(p[1]);}
     else if(p[0]==='lab'){active='/lab';crumb='Study Lab';content=renderLab();}
     else if(p[0]==='courses'){active='/courses';crumb='Course library';content=renderCourses(p[1]);}
     else if(p[0]==='study'){active='/study';crumb='Smart Study';content=renderStudy();}
@@ -486,6 +489,48 @@
 
 
 
+
+  async function loadGroups(){
+    if(!account?.username||route().parts[0]!=='groups')return;
+    const id=route().parts[1],epoch=accountEpoch,seq=++groupRequest;groupError='';
+    try{
+      const r=await requestCloud(id?'group-get':'groups-list',{accountId:account.id,...(id?{groupId:id}:{})});
+      if(epoch!==accountEpoch||seq!==groupRequest)return;
+      if(id)groupData=r.group;else{groupRows=r.groups;const courses=await requestCloud('courses-list',{accountId:account.id});if(epoch!==accountEpoch||seq!==groupRequest)return;groupCourses=courses.courses;}
+    }catch(e){if(epoch!==accountEpoch||seq!==groupRequest)return;groupError=e.message;}
+    if(route().parts[0]==='groups'&&route().parts[1]===id)render();
+  }
+  function renderGroups(id){
+    const head=pageHead('LEARN TOGETHER','Study groups','Create an invite-only study group or join classmates. Joining shares your current topic-completion count with members. If your public name is off, members see Private learner rather than your username.');
+    if(!account?.username)return head+emptyState('◇','Registered account required','Sign in or upgrade your guest account to create or join a private study group.',btn('Account options','account-open','secondary'));
+    const err=groupError?'<div class="notice warning">'+escapeHTML(groupError)+'</div>':'';
+    if(id){
+      if(groupData?.id!==id)return head+err+'<p class="muted">Loading group…</p><button class="btn secondary" data-route="/groups">Back to groups</button>';
+      const g=groupData,total=Number(g.total)||0;
+      return pageHead('INVITE-ONLY STUDY GROUP',escapeHTML(g.name),escapeHTML(g.course)+' · '+g.members.length+' members','<button class="btn secondary" data-route="/groups">Back to groups</button> <button class="btn secondary" data-route="'+(g.courseId?'/courses/'+escapeHTML(g.courseId):'/campaign')+'">Open course</button>')+err+
+       `<section class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Group progress</h2><p class="section-sub">Study completion only. This is not a verified competitive leaderboard.</p></div><button class="btn small secondary" data-action="group-refresh">Refresh</button></div>${g.members.map(m=>`<div class="smart-topic"><div><strong>${escapeHTML(m.name)}</strong><small>${Number(m.completed)||0} / ${total} topics</small></div><div>${progressBar(total?Math.round(100*Number(m.completed)/total):0)}</div></div>`).join('')}</section>${g.owner?`<section class="card card-pad custom-module"><h2 class="section-heading">Invite classmates</h2><p class="section-sub">Invite codes expire in 7 days. Generating a new code invalidates the old one, but existing members stay.</p>${groupInvite?.id===id?`<div class="notice"><strong>Copy this invite code now</strong><p class="custom-notes"><code>${escapeHTML(groupInvite.code)}</code></p><button class="btn small secondary" data-action="group-copy">Copy invite</button></div>`:''}<button class="btn secondary" data-action="group-rotate">Generate new invite</button> <button class="btn danger" data-action="group-archive">Archive group</button></section>`:'<section class="card card-pad custom-module"><p>You can stop sharing your progress by leaving the group.</p><button class="btn danger" data-action="group-leave">Leave group</button></section>'}`;
+    }
+    return head+err+`<div class="grid grid-2"><section class="card card-pad"><h2 class="section-heading">Create a group</h2><p class="section-sub">For a course you and your classmates are studying. Maximum 3 active owned groups.</p><div class="field smart-plan-fields"><label for="group-name">Group name</label><input id="group-name" maxlength="70" placeholder="Semester study group"></div><div class="field"><label for="group-course">Course</label><select id="group-course"><option value="original">Engineering Reports</option>${groupCourses.map(c=>`<option value="${escapeHTML(c.id)}">${escapeHTML(c.title)} · ${escapeHTML(c.university)}</option>`).join('')}</select></div><button class="btn" data-action="group-create">Create private group</button></section>
+    <section class="card card-pad"><h2 class="section-heading">Join a group</h2><p class="section-sub">Ask the owner for their invitation. Only members can view the group's progress.</p><div class="field smart-plan-fields"><label for="group-code">Invite code</label><input id="group-code" maxlength="48" autocomplete="off" placeholder="48-character invitation"></div><button class="btn" data-action="group-join">Join group</button></section></div><section class="card card-pad custom-module"><h2 class="section-heading">My groups</h2>${groupRows===null?'<p>Loading groups…</p>':groupRows.length?groupRows.map(g=>`<div class="topic-row"><div class="topic-info"><strong>${escapeHTML(g.name)}</strong><small>${escapeHTML(g.course)} · ${g.owner?'Owner':'Member'}</small></div><button class="btn small secondary" data-route="/groups/${escapeHTML(g.id)}">Open</button></div>`).join(''):'<p class="muted">No groups joined yet.</p>'}</section>`;
+  }
+  async function groupAction(action,el){
+    if(!account?.username||groupBusy)return;
+    const epoch=accountEpoch,id=route().parts[1],body={accountId:account.id};let endpoint;
+    if(action==='group-create'){endpoint=action;body.name=$('#group-name')?.value;body.courseId=$('#group-course')?.value;}
+    else if(action==='group-join'){endpoint=action;body.inviteCode=$('#group-code')?.value.trim();if(!confirm('Join and share your topic-completion count with this group?'))return;}
+    else if(['group-rotate','group-leave','group-archive'].includes(action)){endpoint=action;body.groupId=id;if(!id)return;if(action!=='group-rotate'&&!confirm(action==='group-archive'?'Archive this group for all members? Existing study progress remains.':'Leave this group and stop sharing progress?'))return;}
+    else return;
+    groupBusy=true;el.disabled=true;
+    try{const r=await requestCloud(endpoint,body);if(epoch!==accountEpoch)return;
+      if(r.inviteCode)groupInvite={id:r.id||id,code:r.inviteCode};
+      if(r.id){go('/groups/'+r.id);return;}
+      if(action==='group-rotate'){render();return;}
+      groupInvite=null;groupData=null;go('/groups');
+    }catch(e){if(epoch===accountEpoch)toast(e.message,'error');}
+    finally{if(epoch===accountEpoch)groupBusy=false;el.disabled=false;}
+  }
+  function copyStudyText(value){if(!value)return;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(value).then(()=>toast('Copied.','success')).catch(()=>toast('Copy the displayed text manually.','error'));else toast('Copy the displayed text manually.','error');}
+
   function renderLab(){
     const docs=lab.normalizeDocs(state.labDocs),matches=lab.pyqMatches(docs,allTopics);
     return pageHead('SOURCE-BASED REVISION','Study Lab','Import plain-text notes or past-paper text. Search extracts matching source passages, not generated answers. Your documents stay on this browser, separate from cloud study data.')+
@@ -507,7 +552,7 @@
     catch(e){if(epoch===accountEpoch)toast(e.message,'error');}
   }
 
-  function resetCourseView(){labQuery='';labResults=[];labExercise=[];labRevealed=new Set();courseData=null;courseRows=null;courseError='';courseBusy=false;courseRequest++;courseAnswers=new Map();}
+  function resetCourseView(){groupRows=null;groupData=null;groupCourses=[];groupError='';groupBusy=false;groupRequest++;groupInvite=null;courseFilter='';labQuery='';labResults=[];labExercise=[];labRevealed=new Set();courseData=null;courseRows=null;courseError='';courseBusy=false;courseRequest++;courseAnswers=new Map();}
   async function loadCourses(){
     if(!account||route().parts[0]!=='courses')return;
     const id=route().parts[1],epoch=accountEpoch,seq=++courseRequest;courseError='';
@@ -522,13 +567,14 @@
     if(id){
       if(courseData?.id!==id)return head+error+'<p class="muted">Loading course…</p><button class="btn secondary" data-route="/courses">Back to library</button>';
       const c=courseData,total=c.content.modules.reduce((n,m)=>n+m.topics.length,0);
-      return pageHead(escapeHTML(c.university),escapeHTML(c.title),c.completed.length+' / '+total+' topics completed','<button class="btn secondary" data-route="/courses">Back to library</button>')+error+
+      return pageHead(escapeHTML(c.university),escapeHTML(c.title),c.completed.length+' / '+total+' topics completed','<button class="btn secondary" data-route="/courses">Back to library</button> <button class="btn secondary" data-action="course-share">Copy course link</button>')+error+
         '<div class="card card-pad" style="margin-bottom:15px">'+progressBar(Math.round(100*c.completed.length/total))+'<p class="section-sub">Separate study progress · not part of verified competition</p></div>'+
         c.content.modules.map(m=>`<section class="card card-pad custom-module"><h2 class="section-heading">${escapeHTML(m.title)}</h2>${m.topics.map(t=>`<details class="custom-topic"><summary>${escapeHTML(t.title)} ${c.completed.includes(t.id)?'✓':''}</summary><p class="custom-notes">${escapeHTML(t.notes)}</p><button class="btn small secondary" data-action="course-mark" data-topic="${escapeHTML(t.id)}" ${c.completed.includes(t.id)?'disabled':''}>${c.completed.includes(t.id)?'Completed':'Mark complete'}</button>${t.questions.map(q=>{const key=c.id+':'+t.id+':'+q.id,selected=courseAnswers.get(key);return `<div class="custom-question"><strong>${escapeHTML(q.prompt)}</strong><div class="custom-options">${q.options.map((o,i)=>`<button class="option ${selected===i?'selected':''}" data-action="course-answer" data-topic="${escapeHTML(t.id)}" data-question="${escapeHTML(q.id)}" data-index="${i}">${escapeHTML(o)}</button>`).join('')}</div><p class="custom-feedback" data-feedback="${escapeHTML(key)}" aria-live="polite">${selected===undefined?'':(selected===q.correct?'Correct. ':'Incorrect. ')+escapeHTML(q.explanation)}</p></div>`;}).join('')}</details>`).join('')}</section>`).join('');
     }
     const example=JSON.stringify({title:'Example course',university:'Example university',modules:[{title:'Module 1',topics:[{title:'Topic 1',notes:'Write the lesson notes here.',questions:[{prompt:'Example question?',options:['Option A','Option B'],correct:0,explanation:'Explain why option A is correct.'}]}]}]},null,2);
     const builder=account.admin?`<section class="card card-pad custom-module"><h2 class="section-heading">Publish a course</h2><p class="section-sub">Provide content you own or have permission to share. Published courses are visible to all signed-in learners; their practice answers are not confidential. Publishing creates a new course without editing existing content.</p><form id="course-publish-form" class="account-form"><div class="field"><label for="course-json">Course JSON (correct uses zero-based option index)</label><textarea id="course-json" rows="12" required placeholder="${escapeHTML(example)}"></textarea></div><button type="button" class="btn secondary" data-action="course-template">Insert example template</button><div class="field"><label for="course-password">Current administrator password</label><input id="course-password" type="password" autocomplete="current-password" required></div>${account.mfaEnabled?'<div class="field"><label for="course-code">Authenticator or recovery code</label><input id="course-code" autocomplete="one-time-code" required></div>':''}<button class="btn" type="submit">Publish new course</button></form></section>`:'';
-    return head+error+`<div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Engineering Reports and Research Publishing</h2><p>Original study campaign · 41 topics · 282 revision questions</p><button class="btn" data-route="/campaign">Open original course</button></div>${(courseRows||[]).map(c=>`<div class="card card-pad"><h2 class="section-heading">${escapeHTML(c.title)}</h2><p>${escapeHTML(c.university)} · ${Number(c.completed)||0} topics completed</p><button class="btn" data-route="/courses/${escapeHTML(c.id)}">Open course</button></div>`).join('')}</div>${courseRows===null?'<p class="muted">Loading additional courses…</p>':courseRows.length===0?'<p class="muted">No additional courses have been published yet.</p>':''}${builder}`;
+    const matching=(courseRows||[]).filter(c=>!courseFilter||((c.title+' '+c.university).toLowerCase().includes(courseFilter.toLowerCase())));
+    return head+error+`<div class="card card-pad" style="margin-bottom:15px"><div class="field"><label for="course-filter">Find a course or university</label><input id="course-filter" value="${escapeHTML(courseFilter)}" maxlength="100" placeholder="Search courses"></div><button class="btn small secondary" data-action="course-filter">Search</button></div><div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Engineering Reports and Research Publishing</h2><p>Original study campaign · 41 topics · 282 revision questions</p><button class="btn" data-route="/campaign">Open original course</button></div>${matching.map(c=>`<div class="card card-pad"><h2 class="section-heading">${escapeHTML(c.title)}</h2><p>${escapeHTML(c.university)} · ${Number(c.completed)||0} topics completed</p><button class="btn" data-route="/courses/${escapeHTML(c.id)}">Open course</button></div>`).join('')}</div>${courseRows===null?'<p class="muted">Loading additional courses…</p>':courseRows.length===0?'<p class="muted">No additional courses have been published yet.</p>':''}${builder}`;
   }
   async function publishCourse(e){
     e.preventDefault();if(courseBusy||!account?.admin)return;
@@ -749,6 +795,11 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
+    if(a==='group-refresh')return loadGroups();
+    if(a==='group-copy'&&groupInvite?.id===route().parts[1])return copyStudyText(groupInvite.code);
+    if(['group-create','group-join','group-rotate','group-leave','group-archive'].includes(a))return groupAction(a,el);
+    if(a==='course-share'&&courseData)return copyStudyText(location.origin+'/#/courses/'+courseData.id);
+    if(a==='course-filter'){courseFilter=$('#course-filter')?.value.trim().slice(0,100)||'';render();return;}
     if(a==='pwa-install'&&installPrompt){const prompt=installPrompt;installPrompt=null;prompt.prompt().then(()=>render()).catch(()=>toast('Use your browser install menu.','error'));return;}
     if(a==='lab-import')return importLab();
     if(a==='lab-remove'){state.labDocs=lab.normalizeDocs(state.labDocs).filter(d=>d.id!==el.dataset.doc);labResults=[];labExercise=[];labQuery='';labRevealed.clear();saveLocal();render();return;}
@@ -866,7 +917,7 @@
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(route().parts[0]==='settings')render();});
   window.addEventListener('appinstalled',()=>{installPrompt=null;if(route().parts[0]==='settings')render();});
   if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true;if(route().parts[0]==='settings')render();}).catch(()=>{});}
-  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='courses')loadCourses();if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
+  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='courses')loadCourses();if(route().parts[0]==='groups'){if(groupInvite&&groupInvite.id!==route().parts[1])groupInvite=null;loadGroups();}if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.
   document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';

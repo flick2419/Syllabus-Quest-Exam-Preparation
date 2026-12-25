@@ -1,6 +1,6 @@
 /* Public app shell only. Never handle API, credentials, user data or navigation to other sites. */
 'use strict';
-const VERSION='sq-public-v3.4.0';
+const VERSION='sq-public-v4.0.0';
 const PUBLIC_FILES=['/','/index.html','/assets/styles.css','/assets/data.js','/assets/question-selection.js','/assets/learning.js','/assets/study-lab.js','/assets/app.js','/manifest.webmanifest','/assets/icon-192.png','/assets/icon-512.png'];
 const allowed=new Set(PUBLIC_FILES);
 self.addEventListener('install',event=>{

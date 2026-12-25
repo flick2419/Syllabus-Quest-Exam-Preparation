@@ -29,7 +29,7 @@ const date=v=>{const n=typeof v==='string'?Date.parse(v):NaN;return new Date(Num
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const authFields='accountId name username password code publicName upgradeGuest';
 const reauthFields='accountId currentPassword code newPassword target ip';
-const actionFields=Object.freeze({session:'',guest:authFields,register:authFields,login:authFields,logout:'accountId','password-change':reauthFields,'logout-all':reauthFields,'mfa-start':reauthFields,'mfa-confirm':reauthFields,'admin-list':'accountId offset search','admin-bans':'accountId','admin-detail':'accountId target','admin-ban':reauthFields,'admin-unban':reauthFields,'admin-delete':reauthFields,'admin-reset':reauthFields,leaderboard:'offset view',sync:'accountId state imported generation',privacy:'accountId publicName','verified-start':'accountId scope','verified-submit':'accountId attemptId answers','verified-status':'accountId','account-export':'accountId','courses-list':'accountId','course-get':'accountId courseId','course-mark':'accountId courseId topicId','course-publish':'accountId course currentPassword code'});
+const actionFields=Object.freeze({session:'',guest:authFields,register:authFields,login:authFields,logout:'accountId','password-change':reauthFields,'logout-all':reauthFields,'mfa-start':reauthFields,'mfa-confirm':reauthFields,'admin-list':'accountId offset search','admin-bans':'accountId','admin-detail':'accountId target','admin-ban':reauthFields,'admin-unban':reauthFields,'admin-delete':reauthFields,'admin-reset':reauthFields,leaderboard:'offset view',sync:'accountId state imported generation',privacy:'accountId publicName','verified-start':'accountId scope','verified-submit':'accountId attemptId answers','verified-status':'accountId','account-export':'accountId','courses-list':'accountId','course-get':'accountId courseId','course-mark':'accountId courseId topicId','course-publish':'accountId course currentPassword code','groups-list':'accountId','group-get':'accountId groupId','group-create':'accountId name courseId','group-join':'accountId inviteCode','group-rotate':'accountId groupId','group-leave':'accountId groupId','group-archive':'accountId groupId'});
 function validateEnvelope(b){
  if(!Object.hasOwn(actionFields,b.action))throw fail(400,'Unknown action.');
  const allowed=new Set(['action',...actionFields[b.action].split(' ')]);
@@ -200,7 +200,7 @@ module.exports=async function handler(req,res){
  const send=(status,data)=>res.status(status).json(data);
  let action=null,auditUser=null;
  try{
-  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');await db().query('SELECT sq.course_list(NULL,0) LIMIT 0');return send(200,{status:'ready'});}
+  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');await db().query('SELECT sq.course_list(NULL,0) LIMIT 0');await db().query('SELECT sq.group_list(NULL) LIMIT 0');return send(200,{status:'ready'});}
   if(req.method!=='POST')return send(405,{error:'Method not allowed.'});
   if(!originAllowed(req)||!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(String(req.headers['content-type']||'')))throw fail(403,'Same-origin JSON requests only.');
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
@@ -355,6 +355,39 @@ module.exports=async function handler(req,res){
    });
    return send(result.error?400:200,result);
   }
+  if(['groups-list','group-get','group-create','group-join','group-rotate','group-leave','group-archive'].includes(action)){
+   await limit('group:'+user.id,45,60);
+   if(['group-create','group-join','group-rotate','group-leave','group-archive'].includes(action))await limit('group-write:'+user.id,15,3600);
+   if(!user.username)throw fail(403,'Create or sign in to a registered account to use study groups.');
+   const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+   const result=await tx(async c=>{
+    const fresh=await lockedActive(c,req,user);if(!fresh.username)throw fail(403,'Registration required.');
+    if(action==='groups-list'){const {rows}=await c.query('SELECT sq.group_list($1) AS result',[fresh.id]);return {groups:rows[0].result};}
+    if(action==='group-create'){
+     const name=typeof b.name==='string'?b.name.trim():'';
+     if(name.length<2||name.length>70||!name.match(/^[\p{L}\p{N} _.'-]+$/u)||!(b.courseId==='original'||uuid(b.courseId)))throw fail(400,'Enter a valid group name and course.');
+     const code=randomBytes(24).toString('hex');
+     const {rows}=await c.query('SELECT sq.group_create($1,$2,$3,$4) AS result',[fresh.id,name,b.courseId==='original'?null:b.courseId,hash(code)]);
+     if(!rows[0].result)throw fail(409,'Group could not be created. Check group limits and course.');
+     return {id:rows[0].result,inviteCode:code};
+    }
+    if(action==='group-join'){
+     if(typeof b.inviteCode!=='string'||!/^[0-9a-f]{48}$/i.test(b.inviteCode))throw fail(400,'Invalid invite code.');
+     const {rows}=await c.query('SELECT sq.group_join($1,$2) AS result',[fresh.id,hash(b.inviteCode.toLowerCase())]);if(!rows[0].result)throw fail(404,'Invite unavailable or group limit reached.');
+     return {id:rows[0].result};
+    }
+    if(!uuid(b.groupId))throw fail(400,'Invalid group ID.');
+    if(action==='group-get'){
+     const {rows}=await c.query('SELECT sq.group_get($1,$2) AS result',[fresh.id,b.groupId]);if(!rows[0].result)throw fail(404,'Group unavailable.');return {group:rows[0].result};
+    }
+    if(action==='group-rotate'){
+     const code=randomBytes(24).toString('hex'),{rows}=await c.query('SELECT sq.group_rotate($1,$2,$3) AS result',[fresh.id,b.groupId,hash(code)]);
+     if(!rows[0].result)throw fail(404,'Group unavailable.');return {inviteCode:code};
+    }
+    const sql=action==='group-leave'?'SELECT sq.group_leave($1,$2) AS result':'SELECT sq.group_archive($1,$2) AS result';
+    const {rows}=await c.query(sql,[fresh.id,b.groupId]);if(!rows[0].result)throw fail(404,'Group unavailable or action not permitted.');return {ok:true};
+   });return send(200,result);
+  }
   if(['courses-list','course-get','course-mark','course-publish'].includes(action)){
    await limit('courses:'+user.id,60,60);
    if(action==='course-publish'){
@@ -378,7 +411,7 @@ module.exports=async function handler(req,res){
   }
   if(action==='account-export'){
    await limit('export:'+user.id,3,3600);
-   const result=await tx(async c=>{const fresh=await lockedActive(c,req,user);const data=await snapshot(fresh,c);const {rows}=await c.query('SELECT sq.verified_status($1,$2) AS result',[fresh.id,fresh.progress_generation]);const courses=await c.query('SELECT sq.course_export($1,$2) AS result',[fresh.id,fresh.progress_generation]);return {...data,courses:courses.rows[0].result,verified:rows[0].result,exportedAt:new Date().toISOString()};});
+   const result=await tx(async c=>{const fresh=await lockedActive(c,req,user);const data=await snapshot(fresh,c);const {rows}=await c.query('SELECT sq.verified_status($1,$2) AS result',[fresh.id,fresh.progress_generation]);const courses=await c.query('SELECT sq.course_export($1,$2) AS result',[fresh.id,fresh.progress_generation]);const groups=await c.query('SELECT sq.group_list($1) AS result',[fresh.id]);return {...data,groups:groups.rows[0].result,courses:courses.rows[0].result,verified:rows[0].result,exportedAt:new Date().toISOString()};});
    return send(200,result);
   }
   if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b,req));}
