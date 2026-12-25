@@ -129,12 +129,13 @@ const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textCon
 const cache=new Map();
 const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,SQ_LEARNING:ctx.SQ_LEARNING,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
 const clientSource=app.slice(0,app.indexOf("  document.addEventListener('click'"))+
-  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderStudy,renderStudySummary,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
+  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderStudy,renderStudySummary,renderActivityDashboard,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
 runInNewContext(clientSource,clientContext);
 const client=clientContext.test;
 client.setOffline();
 assert(client.renderStudy().includes('Readiness estimate')&&client.renderStudy().includes('Exam planner'),'Smart Study rendering missing');
 assert(client.renderStudySummary().includes('Open Smart Study'),'Dashboard recommendation missing');
+assert(client.renderActivityDashboard().includes('Day streak')&&client.renderActivityDashboard().includes('Daily challenge'),'Activity dashboard missing');
 assert((client.renderNotes().match(/class="card bank-card"/g)||[]).length===45,'Notes tab did not render exactly 45 source questions');
 client.beginBattle('notes',{label:'Notes run'});
 assert(client.state().activeBattle.questionIds.length===45&&client.state().activeBattle.questionIds.every(id=>data.questions.find(q=>q.id===id).sourceKind==='notes'),'Notes run included AI or missing questions');
@@ -148,6 +149,8 @@ assert(client.state().attempts[0].total===282&&client.state().attempts[0].score=
 assert(client.renderResult(client.state().attempts[0].id).includes('go-mistakes'),'Result missing direct review CTA');
 const bankAttempt=server.normalizeState({lessons:{},attempts:[client.state().attempts[0]]}).attempts[0];
 assert(bankAttempt.total===282&&bankAttempt.kind==='bank','Cloud sync dropped full run');
+const daily=server.normalizeState({lessons:{},attempts:[{...client.state().attempts[0],id:'daily-test',kind:'daily',answers:client.state().attempts[0].answers.slice(0,10)}]}).attempts[0];
+assert(daily.kind==='daily'&&daily.total===10&&daily.label.startsWith('Daily challenge'),'Daily challenge must survive cloud normalization');
 client.setAccount({id:'SQ-TEST',username:'admin_test',admin:true,generation:0});
 client.setAdmin({public_id:'SQ-LEARNER',username:'learner',display_name:'Learner',role:'student',last_ip:'192.0.2.1',completed_count:0,attempts:0,last_seen_at:new Date().toISOString()});
 const adminHtml=client.renderAdmin();

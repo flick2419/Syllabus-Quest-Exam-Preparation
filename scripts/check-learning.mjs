@@ -26,3 +26,11 @@ assert.equal(preferences({minutes:0}).minutes,25);
 const data=JSON.parse(readFileSync('assets/data.js','utf8').match(/window\.SQ_DATA\s*=\s*([\s\S]*?)\s*;\s*$/)[1]);
 const actual=analyze(data,{},date);assert.equal(actual.rows.length,41);assert.equal(new Set(actual.revision).size,282);
 console.log('Adaptive study: actual answer scoring, unique coverage, spaced repetition, dates, capacity, full catalogue passed.');
+
+const activity=ctx.SQ_LEARNING.activity;
+const events={lessons:{t1:{completed:true,completedAt:'2026-12-24T12:00:00Z'}},attempts:[attempt('daily',date,[{questionId:'q1',selected:[1],correct:true}])]};
+const m=activity(events,date);
+assert.equal(m.streak,2);assert.equal(m.longest,2);assert.equal(m.xp,16);assert.equal(m.heatmap.length,84);assert.equal(m.week.at(-1).accuracy,100);
+assert.equal(activity(events,date+3*86400000).streak,0);assert.equal(activity({},date).level,1);
+assert.equal(activity({attempts:[{...attempt('challenge',date,Array(10).fill({questionId:'q1',selected:[1],correct:true})),kind:'daily'}]},date).challengeDone,true);
+console.log('Personal activity streak, heatmap, XP and accuracy checks passed.');

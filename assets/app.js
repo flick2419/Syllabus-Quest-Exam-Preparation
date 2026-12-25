@@ -50,7 +50,7 @@
   function normalizeImportedState(incoming){
     const validTopics=new Map(allTopics.map(t=>[t.id,t]));
     const validModules=new Set(modules.map(m=>m.id));
-    const validKinds=new Set(['topic','boss','mock','mistakes','practice','bank','notes']);
+    const validKinds=new Set(['topic','boss','mock','mistakes','practice','bank','notes','daily']);
     const validQuestionIds=new Set(questionById.keys());
     const papers=(Array.isArray(incoming.papers)?incoming.papers:[]).map(p=>{
       if(!isRecord(p))return null;
@@ -149,7 +149,9 @@
     {name:'First Battle',desc:'Submit your first battle',earned:state.attempts.length>0,icon:'⚔'},
     {name:'Sharp Mind',desc:'Reach 80% answer accuracy',earned:acc.accuracy!==null&&acc.accuracy>=80,icon:'◎'},
     {name:'Module Cleared',desc:'Clear a module after its boss battle',earned:cleared>0,icon:'◆'},
-    {name:'Final Quest',desc:'Complete the 40-mark mock exam',earned:state.attempts.some(a=>a.kind==='mock'),icon:'🏁'}
+    {name:'Final Quest',desc:'Complete the 40-mark mock exam',earned:state.attempts.some(a=>a.kind==='mock'),icon:'🏁'},
+    {name:'Consistent Learner',desc:'Study on 3 consecutive days',earned:(learning?.activity(state).longest||0)>=3,icon:'✦'},
+    {name:'Topic Master',desc:'Master at least 10 topics',earned:(learning?.analyze(DATA,state).mastered||0)>=10,icon:'◎'}
   ];}
   function pageHead(eyebrow,title,desc='',actions=''){return `<div class="page-header"><div><div class="eyebrow">${eyebrow}</div><h1 class="page-title">${title}</h1>${desc?`<p class="page-description">${desc}</p>`:''}</div>${actions?`<div class="page-header-actions">${actions}</div>`:''}</div>`;}
   function emptyState(icon,title,desc,action=''){return `<div class="card empty-state"><div class="empty-icon">${icon}</div><h3>${title}</h3><p>${desc}</p>${action}</div>`;}
@@ -464,6 +466,7 @@
     return `${`<section class="hero"><div><div class="hero-kicker">2025CSET202 · YOUR STUDY CAMPAIGN</div><h1>Your 40/40 journey<br>starts here.</h1><p>Learn one topic at a time, test what you know in a battle, and clear all four modules before the final 40-mark quest.</p><div class="hero-actions"><button class="btn" data-action="go-campaign">Start Syllabus Quest <span>→</span></button><button class="btn secondary" data-action="go-practice">Practice MCQs</button></div></div><div class="hero-progress"><div class="hero-ring" style="--pct:${prog.pct}%"><div class="hero-ring-inner"><strong>${prog.pct}%</strong><small>SYLLABUS CLEARED</small></div></div><div class="hero-progress-label">${prog.done} of ${prog.total} topics completed</div></div></section>`}
       <div class="grid grid-4" style="margin-top:17px"><div class="card stat-card"><div class="stat-top"><span class="stat-label">Topics completed</span><span class="stat-icon">▤</span></div><div class="stat-value">${prog.done}<span class="muted" style="font-size:14px">/${prog.total}</span></div><div class="stat-detail">Across all four modules</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">Questions attempted</span><span class="stat-icon">⚡</span></div><div class="stat-value">${stats.attempted}</div><div class="stat-detail">${stats.correct} correct answers</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">Answer accuracy</span><span class="stat-icon">◎</span></div><div class="stat-value">${stats.accuracy===null?'—':stats.accuracy+'%'}</div><div class="stat-detail">Based on submitted answers</div></div><div class="card stat-card"><div class="stat-top"><span class="stat-label">XP earned</span><span class="stat-icon">✦</span></div><div class="stat-value">${state.xp}</div><div class="stat-detail">Lessons and battles completed</div></div></div>
       ${renderStudySummary()}
+      ${renderActivityDashboard()}
       <div class="card review-callout"><div><strong>Review mistakes</strong><p>${mistakes.length?mistakes.length+' questions need another look.':'Your latest incorrect answers will appear here.'}</p></div><button class="btn ${mistakes.length?'':'secondary'}" data-action="go-mistakes">${mistakes.length?'Review '+mistakes.length+' mistakes':'Open review'} →</button></div>
       <div class="dashboard-lower"><div>${continueCard}<div class="module-section"><div class="section-head-row"><div><h2 class="section-heading">Your campaign map</h2><p class="section-sub">Four modules. One topic at a time.</p></div><button class="btn ghost small" data-action="go-campaign">View all →</button></div><div class="grid grid-2">${modCards}</div></div></div><div><div class="section-head-row"><div><h2 class="section-heading">Quick actions</h2><p class="section-sub">Jump straight into your next task.</p></div></div><div class="quick-links"><button class="quick-link" data-action="go-practice"><span>⚡</span>Question Bank</button><button class="quick-link" data-action="go-mock"><span>▤</span>40-mark mock</button><button class="quick-link" data-action="go-mistakes"><span>◎</span>Review mistakes <b>${mistakes.length||''}</b></button><button class="quick-link" data-action="go-analytics"><span>▥</span>My progress</button></div><div class="card card-pad" style="margin-top:15px"><div class="section-head-row"><div><h3 class="section-heading">Recent battles</h3><p class="section-sub">Your latest submitted attempts</p></div><button class="btn ghost small" data-action="go-history">All →</button></div>${recent.length?`<div class="activity-list">${recent.map(a=>`<div class="activity-item"><div class="activity-dot">⚔</div><div style="flex:1;min-width:0"><strong>${escapeHTML(a.label)}</strong><small>${fmtDate(a.completedAt)}</small></div><span class="pill ${a.percentage>=70?'green':'amber'}">${a.score}/${a.total}</span></div>`).join('')}</div>`:`<div class="tiny muted" style="padding:12px 0">No battles submitted yet. Your first score will appear here.</div>`}</div></div></div>
       <div class="module-section card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Achievements</h2><p class="section-sub">Earned only when you actually complete the milestone.</p></div><span class="pill">${achievementList().filter(a=>a.earned).length}/${achievementList().length} unlocked</span></div>${achievementList().map(a=>`<span class="achievement ${a.earned?'earned':''}" title="${escapeHTML(a.desc)}">${a.earned?'✦':'◇'} ${escapeHTML(a.name)}</span>`).join('')}</div>
@@ -471,6 +474,12 @@
   }
 
 
+
+  function renderActivityDashboard(){
+    const m=learning.activity(state),a=studyAnalysis();
+    return `<div class="activity-dashboard"><section class="card card-pad activity-overview"><div class="section-head-row"><div><h2 class="section-heading">Your study activity</h2><p class="section-sub">Personal progress, not competitive points.</p></div><span class="pill primary">Level ${m.level} · ${escapeHTML(m.rank)}</span></div><div class="activity-stats"><div><strong>${m.streak}</strong><small>Day streak</small></div><div><strong>${m.longest}</strong><small>Best streak</small></div><div><strong>${m.xp}</strong><small>Personal XP</small></div></div>${progressBar(100*(m.xp%100)/100)}<p class="section-sub">${m.nextXP-m.xp} XP to next level</p><div class="study-heatmap" role="img" aria-label="Study activity over the last 84 days">${m.heatmap.map(d=>`<span class="heat-cell heat-${Math.min(4,d.count)}" title="${escapeHTML(d.date)}: ${d.count} study activities"></span>`).join('')}</div><div class="heat-legend"><span>Last 12 weeks</span><span>Less ■ ■ ■ ■ More</span></div></section>
+    <section class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Daily challenge</h2><p class="section-sub">10 questions selected from your current revision priorities.</p></div><span class="pill ${m.challengeDone?'green':'primary'}">${m.challengeDone?'Completed':'Available'}</span></div><button class="btn" data-action="daily-challenge">${m.challengeDone?'Practice again':'Start challenge'} →</button><h3 class="section-heading activity-week-heading">Last 7 days · answer accuracy</h3><div class="weekly-chart">${m.week.map(d=>`<div class="weekly-column"><span class="weekly-value">${d.accuracy===null?'—':d.accuracy+'%'}</span><div class="weekly-track"><div class="weekly-bar" style="height:${d.accuracy||0}%"></div></div><small>${escapeHTML(d.date.slice(5))}</small></div>`).join('')}</div><p class="section-sub">${a.mastered}/${a.rows.length} topics mastered. No-data days are shown as a dash.</p></section></div>`;
+  }
   function studyAnalysis(){return learning.analyze(DATA,state);}
   function renderStudySummary(){
     const a=studyAnalysis(),next=a.ordered.find(t=>!t.mastered);
@@ -673,6 +682,7 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
+    if(a==='daily-challenge'){return beginBattle('daily',{questionIds:studyAnalysis().revision.slice(0,10),label:'Daily challenge · '+learning.dayKey()});}
     if(a==='smart-revision'){const ids=studyAnalysis().revision.slice(0,15);return beginBattle('practice',{questionIds:ids,label:'Personalized revision'});}
     if(a==='smart-plan'){const date=$('#smart-date')?.value,minutes=Number($('#smart-minutes')?.value),target=Number($('#smart-target')?.value);const p=learning.preferences({examDate:date,minutes,target});if(!p.examDate||p.examDate<=learning.dayKey()||p.minutes!==minutes||p.target!==target){toast('Choose a future date, 25–240 minutes and 1–40 target marks.','error');return;}state.studyPlan=p;saveLocal();render();return;}
     if(a==='account-retry'&&!checkingSession)return initAccount();

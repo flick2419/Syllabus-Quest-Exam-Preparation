@@ -19,7 +19,7 @@ const catalog=JSON.parse(readFileSync(path.join(process.cwd(),'assets/data.js'),
 const topics=new Map(catalog.modules.flatMap(m=>m.topics).map(t=>[t.id,t]));
 const modules=new Set(catalog.modules.map(m=>m.id));
 const questions=new Map([...catalog.questions,...(catalog.legacyQuestions||[])].map(q=>[q.id,q]));
-const kinds=new Set(['topic','boss','mock','mistakes','practice','bank','notes']);
+const kinds=new Set(['topic','boss','mock','mistakes','practice','bank','notes','daily']);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)?v:'';
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -162,7 +162,7 @@ function normalizeState(input){
   if(!answers.length)continue;attemptIds.add(a.id);
   const topicId=topics.has(a.topicId)?a.topicId:null,moduleId=modules.has(a.moduleId)?a.moduleId:null;
   const score=answers.filter(x=>x.correct).length,total=answers.length;
-  const label=a.kind==='topic'?(topics.get(topicId)?.title||'Topic')+' · Topic Battle':a.kind==='boss'?'Module '+(moduleId||'').toUpperCase()+' · Boss Battle':a.kind==='mock'?'Final 40-mark Mock Exam':a.kind==='mistakes'?'Mistake Review':a.kind==='bank'?'Question Bank · '+total+' questions':a.kind==='notes'?'Notes MCQ Run · '+total+' questions':'Practice';
+  const label=a.kind==='topic'?(topics.get(topicId)?.title||'Topic')+' · Topic Battle':a.kind==='boss'?'Module '+(moduleId||'').toUpperCase()+' · Boss Battle':a.kind==='mock'?'Final 40-mark Mock Exam':a.kind==='mistakes'?'Mistake Review':a.kind==='bank'?'Question Bank · '+total+' questions':a.kind==='notes'?'Notes MCQ Run · '+total+' questions':a.kind==='daily'?'Daily challenge · '+date(a.completedAt).slice(0,10):'Practice';
   const replay={kind:a.kind,topicId,moduleId,questionIds:answers.map(x=>x.questionId)};
   attempts.push({id:a.id,kind:a.kind,label,topicId,moduleId,score,total,percentage:Math.round(score/total*100),durationSeconds:Math.min(86400,Math.max(0,Number.isFinite(a.durationSeconds)?Math.round(a.durationSeconds):0)),completedAt:date(a.completedAt),answers,replay});
  }
