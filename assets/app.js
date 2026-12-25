@@ -169,6 +169,7 @@
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
   let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
   let checkingSession=true, sessionCheckError='';
+  let installPrompt=null,offlineReady=false;
   let labQuery='',labResults=[],labExercise=[],labRevealed=new Set();
   let courseData=null,courseRows=null,courseError='',courseBusy=false,courseRequest=0,courseAnswers=new Map();
   let securityContext=null,securityBusy=false;
@@ -692,6 +693,7 @@
 
   function renderSettings(){
     return `${pageHead('YOUR DEVICE · YOUR DATA','Settings & backup','Progress, lesson positions, answers and battle history are stored locally in this browser. Export a backup before changing devices.')}${accountSecurityCard()}
+      <div class="card card-pad"><h2 class="section-heading">Install Syllabus Quest</h2><p class="section-sub">Install from your browser for quick access. Public study lessons and revision questions can be available offline after the app shell is cached. Sign in again when online to access cloud progress. ${offlineReady?'Public offline shell is ready.':'Offline availability depends on browser support and a successful first load.'}</p>${installPrompt?'<button class="btn" data-action="pwa-install">Install app</button>':'<p class="tiny muted">Use your browser menu: Install app or Add to Home Screen (on iOS, Share → Add to Home Screen).</p>'}</div>
       ${account?'<div class="card card-pad"><h2 class="section-heading">Account data and privacy</h2><p>Download your synced study records and verified results. Authorized administrators can view account and moderation information. For account deletion, contact the administrator privately. Public leaderboard names are optional.</p><button class="btn secondary" data-action="account-export">Export account data</button></div>':''}
       ${account?'<div class="card card-pad account-summary"><h2 class="section-heading">Your account</h2><p>Username: <strong>'+escapeHTML(account.username?'@'+account.username:account.name+' (guest)')+'</strong></p><p class="muted">Account ID: '+escapeHTML(account.id)+'</p></div>':''}
       <div class="grid grid-2"><div class="card card-pad"><h2 class="section-heading">Appearance</h2><p class="section-sub">Choose a comfortable reading theme.</p><div class="activity-item" style="margin-top:15px"><div class="activity-dot">◐</div><div style="flex:1"><strong>${state.theme==='dark'?'Dark mode':'Light mode'}</strong><small>Theme is saved on this device.</small></div><button class="btn secondary small" data-action="theme-toggle">Switch theme</button></div></div><div class="card card-pad"><h2 class="section-heading">Progress backup</h2><p class="section-sub">Export your progress and import it later on this or another browser.</p><div class="page-header-actions" style="margin-top:15px"><button class="btn" data-action="export-data">↓ Export backup (.json)</button><label class="btn secondary" for="import-data" style="cursor:pointer">↑ Import backup</label><input id="import-data" type="file" accept="application/json,.json" style="display:none"></div></div></div>
@@ -747,6 +749,7 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
+    if(a==='pwa-install'&&installPrompt){const prompt=installPrompt;installPrompt=null;prompt.prompt().then(()=>render()).catch(()=>toast('Use your browser install menu.','error'));return;}
     if(a==='lab-import')return importLab();
     if(a==='lab-remove'){state.labDocs=lab.normalizeDocs(state.labDocs).filter(d=>d.id!==el.dataset.doc);labResults=[];labExercise=[];labQuery='';labRevealed.clear();saveLocal();render();return;}
     if(a==='lab-search'||a==='lab-exercise'){labQuery=$('#lab-query')?.value.trim().slice(0,160)||'';labResults=lab.retrieve(state.labDocs,labQuery);if(a==='lab-exercise'){labExercise=lab.exercise(state.labDocs,labQuery);labRevealed.clear();}render();return;}
@@ -860,6 +863,9 @@
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
   window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open&&!$('#security-dialog').open){cloudPending=true;flushCloud();}});
   window.setInterval?.(()=>{if(route().parts[0]==='leaderboards'&&!document.hidden)loadLeaderboard(leaderboardOffset);},60000);
+  window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(route().parts[0]==='settings')render();});
+  window.addEventListener('appinstalled',()=>{installPrompt=null;if(route().parts[0]==='settings')render();});
+  if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true;if(route().parts[0]==='settings')render();}).catch(()=>{});}
   window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='courses')loadCourses();if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.

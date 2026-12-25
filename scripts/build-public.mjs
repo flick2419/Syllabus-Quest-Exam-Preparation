@@ -7,6 +7,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const out = join(root, 'dist');
 const files = [
   'index.html',
+  'manifest.webmanifest',
+  'sw.js',
+  'assets/icon-192.png',
+  'assets/icon-512.png',
   'assets/styles.css',
   'assets/data.js',
   'assets/question-selection.js',

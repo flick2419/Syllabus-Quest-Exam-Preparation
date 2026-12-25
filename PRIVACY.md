@@ -15,3 +15,5 @@ Settings includes an account export of your synced study records and verified as
 Additional published courses store independent lesson-completion records, included in account exports. Course materials are visible to signed-in learners; open-book answers do not affect the original verified leaderboard.
 
 Study Lab document text is processed locally and not sent to the server. Source text may be included in local backup exports; remove it from Study Lab or clear browser data to delete local copies.
+
+The installable app caches public lessons and frontend files only. The service worker does not cache API requests, private account replies or exports. Offline local study does not prove identity; reauthenticate online to resume synced records.

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = join(root,'dist');
-const expected = ['assets/app.js','assets/learning.js','assets/study-lab.js','assets/data.js','assets/question-selection.js','assets/styles.css','index.html'].sort();
+const expected = ['assets/app.js','assets/learning.js','assets/study-lab.js','assets/data.js','assets/question-selection.js','assets/styles.css','index.html','manifest.webmanifest','sw.js','assets/icon-192.png','assets/icon-512.png'].sort();
 const config = JSON.parse(readFileSync(join(root,'vercel.json'),'utf8'));
 assert.equal(config.outputDirectory,'dist');
 assert.equal(config.buildCommand,'npm run build');
@@ -21,4 +21,4 @@ function files(dir) {
 }
 assert.deepEqual(files(output).sort(),expected);
 for (const file of expected) assert.deepEqual(readFileSync(join(output,file)),readFileSync(join(root,file)));
-console.log('Public build allowlist passed: only the seven approved frontend files.');
+console.log('Public build allowlist passed: only approved frontend files.');
