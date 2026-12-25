@@ -192,6 +192,22 @@ async function sync(user,body,req){
   return {user:profile(user),progress:result.rows[0]};
  });
 }
+// Share only anonymous readiness checks within a warm instance.
+const probeSql=`SELECT u.progress_generation,u.auth_epoch,u.mfa_enabled,
+ sq.course_list(NULL,0),sq.group_list(NULL)
+ FROM sq.users u CROSS JOIN sq.browser_accounts CROSS JOIN sq.banned_ips
+ CROSS JOIN sq.admin_mfa CROSS JOIN sq.verified_board(0) LIMIT 0`;
+let pendingProbe,probeUntil=0,probeOk=false;
+async function readiness(){
+ if(Date.now()<probeUntil)return probeOk;
+ if(!pendingProbe){
+  pendingProbe=Promise.resolve().then(()=>db().query(probeSql))
+   .then(()=>true,()=>{console.error('SQ readiness unavailable');return false;})
+   .then(ok=>{probeOk=ok;probeUntil=Date.now()+(ok?5000:1000);return ok;})
+   .finally(()=>{pendingProbe=null;});
+ }
+ return pendingProbe;
+}
 function originAllowed(req){
  try{const origin=req.headers.origin;return typeof origin==='string'&&origin==='https://'+req.headers.host&&(!req.headers['sec-fetch-site']||req.headers['sec-fetch-site']==='same-origin')&&new URL(origin).protocol==='https:';}catch{return false;}
 }
@@ -200,9 +216,18 @@ module.exports=async function handler(req,res){
  const send=(status,data)=>res.status(status).json(data);
  let action=null,auditUser=null;
  try{
-  if(req.method==='GET'){if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});await db().query('SELECT progress_generation FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.browser_accounts LIMIT 0');await db().query('SELECT 1 FROM sq.banned_ips LIMIT 0');await db().query('SELECT auth_epoch,mfa_enabled FROM sq.users LIMIT 0');await db().query('SELECT 1 FROM sq.admin_mfa LIMIT 0');await db().query('SELECT * FROM sq.verified_board(0) LIMIT 0');await db().query('SELECT sq.course_list(NULL,0) LIMIT 0');await db().query('SELECT sq.group_list(NULL) LIMIT 0');return send(200,{status:'ready'});}
+  if(req.method==='GET'){
+   if(!process.env.DATABASE_URL)return send(503,{status:'unconfigured'});
+   const ok=await readiness();
+   return send(ok?200:503,{status:ok?'ready':'unavailable'});
+  }
   if(req.method!=='POST')return send(405,{error:'Method not allowed.'});
   if(!originAllowed(req)||!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(String(req.headers['content-type']||'')))throw fail(403,'Same-origin JSON requests only.');
+  const declared=req.headers['content-length'];
+  if(declared!==undefined){
+   if(!/^\d{1,16}$/.test(String(declared)))throw fail(400,'Invalid content length.');
+   if(Number(declared)>2000000)throw fail(413,'Request too large. Export a local backup.');
+  }
   const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body||{});
   if(Buffer.byteLength(raw)>2000000)throw fail(413,'Request too large. Export a local backup.');
   let b;try{b=JSON.parse(raw);}catch{throw fail(400,'Invalid JSON request.');}if(!record(b))throw fail(400,'Invalid request.');
