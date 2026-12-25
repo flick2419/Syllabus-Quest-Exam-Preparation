@@ -226,3 +226,4 @@ clock+=1001;offline=false;
 assert.equal(await health(),200);assert.equal(probes,3);
 fake.query=originalQuery;
 console.log('Readiness coalescing, expiry, outage recovery and body limits passed.');
+check(await request(a,'session',{extra:'x'.repeat(2000001)},{'content-length':'10'}),413);
