@@ -7,3 +7,7 @@ Authorized administrators can view account names, identifiers, progress and mode
 The app saves progress on your device and synchronizes signed-in accounts. Unfinished battles and manually tagged paper metadata remain local. Export a backup of needed local progress before clearing browser data. Sign out on shared devices and clear site data only after verifying that needed progress has synced. Local storage must not be treated as an encrypted vault.
 
 For account and data requests, contact the project owner privately; do not post personal information, private backups or credentials publicly.
+
+## Account export and verified assessments
+
+Settings includes an account export of your synced study records and verified assessment results. Keep the downloaded JSON private. Competitive assessments use server-generated attempts and store results separately from revision history. Contact the administrator privately for account deletion; no user records are deleted by an application update.

@@ -26,6 +26,20 @@ const hash=v=>createHash('sha256').update(v).digest('hex');
 const bounded=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
 const date=v=>{const n=typeof v==='string'?Date.parse(v):NaN;return new Date(Number.isFinite(n)?Math.min(n,Date.now()):Date.now()).toISOString();};
 const fail=(status,message)=>Object.assign(new Error(message),{status});
+const authFields='accountId name username password code publicName upgradeGuest';
+const reauthFields='accountId currentPassword code newPassword target ip';
+const actionFields=Object.freeze({session:'',guest:authFields,register:authFields,login:authFields,logout:'accountId','password-change':reauthFields,'logout-all':reauthFields,'mfa-start':reauthFields,'mfa-confirm':reauthFields,'admin-list':'accountId offset search','admin-bans':'accountId','admin-detail':'accountId target','admin-ban':reauthFields,'admin-unban':reauthFields,'admin-delete':reauthFields,'admin-reset':reauthFields,leaderboard:'offset view',sync:'accountId state imported generation',privacy:'accountId publicName','verified-start':'accountId scope','verified-submit':'accountId attemptId answers','verified-status':'accountId','account-export':'accountId'});
+function validateEnvelope(b){
+ if(!Object.hasOwn(actionFields,b.action))throw fail(400,'Unknown action.');
+ const allowed=new Set(['action',...actionFields[b.action].split(' ')]);
+ for(const [key,value] of Object.entries(b)){
+  if(!allowed.has(key))throw fail(400,'Unexpected request field.');
+  if(['publicName','upgradeGuest','imported'].includes(key)&&typeof value!=='boolean')throw fail(400,'Invalid boolean field.');
+  if(['offset','generation'].includes(key)&&(!Number.isSafeInteger(value)||value<0))throw fail(400,'Invalid number field.');
+  if(!['action','state','answers','offset','generation','publicName','upgradeGuest','imported'].includes(key)&&(typeof value!=='string'||Buffer.byteLength(value)>256))throw fail(400,'Invalid text field.');
+ }
+ if(b.view!==undefined&&!['study','verified'].includes(b.view))throw fail(400,'Invalid leaderboard view.');
+}
 function db(){
  if(!process.env.DATABASE_URL)throw fail(503,'Cloud service is not configured.');
  if(!pool){
@@ -192,7 +206,9 @@ module.exports=async function handler(req,res){
   if(Buffer.byteLength(raw)>2000000)throw fail(413,'Request too large. Export a local backup.');
   let b;try{b=JSON.parse(raw);}catch{throw fail(400,'Invalid JSON request.');}if(!record(b))throw fail(400,'Invalid request.');
   action=b.action;if(typeof action!=='string'||!/^[a-z-]{1,40}$/.test(action))throw fail(400,'Invalid action.');
+  validateEnvelope(b);
   const ip=requestIp(req),rateIp=ip||'unknown';
+  await limit('api-ip:'+rateIp,360,60);
   if(ip){const banned=await db().query('SELECT 1 FROM sq.banned_ips WHERE ip=$1::inet',[ip]);if(banned.rows.length)throw fail(403,'This IP address is banned from Syllabus Quest cloud access.');}
   let device=tokenCookie(req,DEVICE);
   if(!device){device=randomBytes(32).toString('hex');cookie(res,device,365*86400,DEVICE);}
@@ -337,6 +353,11 @@ module.exports=async function handler(req,res){
     const {rows}=await c.query(query,params);return rows[0].result;
    });
    return send(result.error?400:200,result);
+  }
+  if(action==='account-export'){
+   await limit('export:'+user.id,3,3600);
+   const result=await tx(async c=>{const fresh=await lockedActive(c,req,user);const data=await snapshot(fresh,c);const {rows}=await c.query('SELECT sq.verified_status($1,$2) AS result',[fresh.id,fresh.progress_generation]);return {...data,verified:rows[0].result,exportedAt:new Date().toISOString()};});
+   return send(200,result);
   }
   if(action==='sync'){await limit('sync:'+user.id,90,60);return send(200,await sync(user,b,req));}
   if(action==='privacy'){const updated=await tx(async c=>{const fresh=await lockedActive(c,req,user);await c.query('UPDATE sq.users SET public_name=$2 WHERE id=$1',[fresh.id,b.publicName===true]);return fresh;});return send(200,{user:{...profile(updated),publicName:b.publicName===true}});}

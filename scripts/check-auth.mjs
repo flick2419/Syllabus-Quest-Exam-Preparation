@@ -69,6 +69,7 @@ const fake={
   if(sql.startsWith('DELETE FROM sq.sessions WHERE token_hash=')){d.sessions.delete(args[0]);return asRows();}
   if(sql.startsWith('DELETE FROM sq.sessions WHERE user_id=')){for(const [k,s] of d.sessions)if(s.user_id===args[0])d.sessions.delete(k);return asRows();}
   if(sql.startsWith('INSERT INTO sq.sessions')){const [token,user_id,age,auth_epoch,role,mfa,recovery]=args;const u=requireUser(user_id);assert.equal(auth_epoch,u.auth_epoch);assert.equal(role,u.role);assert.ok(!u.mfa_enabled||mfa);d.sessions.set(token,{user_id,exp:now()+age*1000,activity:now(),started:now(),auth_epoch,role,mfa,recovery_at:recovery?now():null});return asRows();}
+  if(sql.startsWith('SELECT sq.verified_status'))return asRows([{result:{topics:[],mockResults:[]}}]);
   if(sql.startsWith('SELECT state,completed_count'))return asRows(d.progress.has(args[0])?[copy(d.progress.get(args[0]))]:[]);
   if(sql.startsWith('UPDATE sq.users SET password_hash=')){requireUser(args[0]).password_hash=args[1];return asRows();}
   if(sql.startsWith('UPDATE sq.users SET auth_epoch=')){const u=requireUser(args[0]);u.auth_epoch++;return asRows([copy(u)]);}
@@ -128,6 +129,16 @@ const nonexistent=await request(other,'login',{username:'does_not_exist',passwor
 const wrong=await request(other,'login',{username:'synthetic_learner',password:p1});
 assert.equal(nonexistent.status,wrong.status);assert.equal(nonexistent.data.error,wrong.data.error);
 check(await request(a,'admin-bans',{accountId:registered.id}),403);
+const exported=check(await request(a,'account-export',{accountId:registered.id}));
+assert.equal(exported.user.id,registered.id);assert.ok(exported.verified);assert.ok(!JSON.stringify(exported).includes('password_hash'));
+check(await request(a,'account-export',{accountId:'SQ-OTHER'}),409);
+check(await request(a,'session',{role:'admin'}),400);
+check(await request(a,'privacy',{accountId:registered.id,publicName:'true'}),400);
+check(await request(a,'leaderboard',{offset:-1}),400);
+check(await request(a,'leaderboard',{view:'unknown'}),400);
+check(await request(a,'verified-start',{accountId:registered.id,scope:'m1-t1',score:40}),400);
+console.log('PASS request envelope, mass assignment, account export isolation and response filtering');
+
 check(await request(a,'password-change',{accountId:'SQ-OTHER',currentPassword:p2,newPassword:p1}),409);
 assert.equal((await request(a,'session',{}, {origin:'https://malicious.test'})).status,403);
 assert.equal((await request(a,'session',{}, {'sec-fetch-site':'cross-site'})).status,403);
