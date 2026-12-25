@@ -128,7 +128,7 @@ const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textCon
 const cache=new Map();
 const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
 const clientSource=app.slice(0,app.indexOf("  document.addEventListener('click'"))+
-  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderAdmin,activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
+  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
 runInNewContext(clientSource,clientContext);
 const client=clientContext.test;
 client.setOffline();
@@ -150,6 +150,18 @@ client.setAdmin({public_id:'SQ-LEARNER',username:'learner',display_name:'Learner
 const adminHtml=client.renderAdmin();
 for(const marker of ['@learner','admin-reset','admin-delete','admin-ban'])assert(adminHtml.includes(marker),'Admin panel missing '+marker);
 assert(api.includes('user.role!==\'admin\'')&&api.includes("victim.role==='admin'")&&api.includes('progress_generation=progress_generation+1'),'Moderation safeguards absent');
+client.setLeaderboard('study',[{rank:1,name:'Learner <img src=x onerror=alert(1)>',completed_count:17,completed_at:null,imported:true},{rank:2,name:'Private learner',completed_count:0,completed_at:null}]);
+const board=client.renderLeaderboard();
+assert(board.includes('17 / 41')&&board.includes('0 / 41')&&board.includes('In progress')&&board.includes('Imported history'),'Current study ranking missing');
+assert(board.includes('&lt;img')&&!board.includes('<img src=x'),'Leaderboard name not escaped');
+client.setLeaderboard('verified',[{rank:1,name:'Verified finisher',completed_count:41,completed_at:new Date().toISOString()}]);
+assert(client.renderLeaderboard().includes('Verified progress')&&client.renderLeaderboard().includes('41 / 41'),'Verified ranking missing');
+client.setVerified('SQ-TEST',{id:'attempt-test',scope:'m1-t1',expiresAt:new Date().toISOString(),questions:[{prompt:'<script>alert(1)</script>',options:['<img src=x>','Safe']}]});
+const checked=client.renderVerified();
+assert(checked.includes('&lt;script&gt;')&&!checked.includes('<script>')&&checked.includes('&lt;img'),'Verified assessment rendering not escaped');
+client.setAccount({id:'different',admin:false});
+assert(!client.renderVerified().includes('alert(1)'), 'Another account can see cached assessment');
+console.log('Leaderboard current and verified rendering, private name and assessment XSS/account isolation checks passed.');
 assert(api.includes('pg_advisory_xact_lock')&&api.includes('verifyPassword(p,owner.password_hash)'),'Browser ownership checks absent');
 console.log('Continuous 282-question run, 45 notes-only questions, run rendering/submission, cloud persistence, review and admin controls passed.');
 
