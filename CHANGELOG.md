@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0 — Dependency and privacy maintenance
+
+- Added locked dependency installation, automated advisory checks and secret-pattern scanning.
+- Added bounded request fields, shared API rate limiting and account export.
+
 ## 2.2.0 — Progress leaderboards and assessments
 
 - Show current synced study progress and verified progress separately.

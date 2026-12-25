@@ -49,7 +49,7 @@
       "maxDuration": 30
     }
   },
-  "installCommand": "npm install --ignore-scripts --no-audit --no-fund",
+  "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",
   "buildCommand": "npm run build",
   "outputDirectory": "dist"
 }
