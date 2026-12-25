@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.0 — Course library foundation
+
+- Added independently published courses, bounded administrator course authoring, lesson notes, open-book MCQs and separate synced completion records.
+- Preserved the original study campaign and its verified competition.
+
 ## 3.1.0 — Personal learning dashboard
 
 - Added study streaks, personal XP levels, activity heatmap, daily challenges and weekly accuracy.

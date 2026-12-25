@@ -1,12 +1,12 @@
 {
   "name": "syllabus-quest",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node scripts/check-site.mjs && node scripts/check-auth.mjs && node scripts/check-public-build.mjs && node scripts/check-learning.mjs",
+    "test": "node scripts/check-site.mjs && node scripts/check-auth.mjs && node scripts/check-public-build.mjs && node scripts/check-learning.mjs && node scripts/check-courses.mjs",
     "build": "node scripts/build-public.mjs"
   },
   "dependencies": {
