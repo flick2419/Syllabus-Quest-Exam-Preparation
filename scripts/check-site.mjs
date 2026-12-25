@@ -29,6 +29,7 @@ if (!csp.includes("script-src 'self'")) throw new Error('CSP script policy missi
 for (const name of ['X-Content-Type-Options','X-Frame-Options','Referrer-Policy','Permissions-Policy','Strict-Transport-Security']) if (!headers.some(x=>x.key===name)) throw new Error('Missing header '+name);
 
 const ctx={};runInNewContext(readFileSync('assets/question-selection.js','utf8'),ctx);
+runInNewContext(readFileSync('assets/learning.js','utf8'),ctx);
 const {normalize,uniqueQuestions,selectMock}=ctx.SQ_SELECTION;
 const aliases=data.questionAliases||{};
 const activeIds=new Set(data.questions.map(q=>q.id));
@@ -126,12 +127,14 @@ assert(!html.includes('data-route="/practice"')&&html.includes('data-route="/not
 const elements=new Map();
 const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textContent:'',hidden:false,open:false,classList:{add(){},remove(){},toggle(){}},appendChild(){},remove(){},close(){this.open=false;}});return elements.get(key);};
 const cache=new Map();
-const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
+const clientContext={window:{SQ_DATA:data},SQ_SELECTION:ctx.SQ_SELECTION,SQ_LEARNING:ctx.SQ_LEARNING,document:{querySelector:element,querySelectorAll:()=>[],createElement:()=>element('created'),documentElement:{dataset:{}}},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},location:{hash:'/bank'},confirm:()=>true,setTimeout:()=>0,clearTimeout(){},console};
 const clientSource=app.slice(0,app.indexOf("  document.addEventListener('click'"))+
-  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
+  'globalThis.test={beginBattle,renderBattle,renderNotes,renderQuestionBank,renderMistakes,renderResult,submitBattle,renderStudy,renderStudySummary,renderAdmin,renderLeaderboard,renderVerified,setLeaderboard:(view,rows)=>{leaderboardView=view;leaderboardRows=rows;},setVerified:(owner,run)=>{verifiedOwner=owner;verifiedRun=run;verifiedStatus=null;verifiedResult=null;},activateAccount,saveLocal,latestMistakes,state:()=>state,setAccount:a=>{account=a;checkingSession=false;},setAdmin:r=>{adminRows=[r];adminDetail=r;},setOffline:()=>{offlineMode=true;checkingSession=false;}};})();';
 runInNewContext(clientSource,clientContext);
 const client=clientContext.test;
 client.setOffline();
+assert(client.renderStudy().includes('Readiness estimate')&&client.renderStudy().includes('Exam planner'),'Smart Study rendering missing');
+assert(client.renderStudySummary().includes('Open Smart Study'),'Dashboard recommendation missing');
 assert((client.renderNotes().match(/class="card bank-card"/g)||[]).length===45,'Notes tab did not render exactly 45 source questions');
 client.beginBattle('notes',{label:'Notes run'});
 assert(client.state().activeBattle.questionIds.length===45&&client.state().activeBattle.questionIds.every(id=>data.questions.find(q=>q.id===id).sourceKind==='notes'),'Notes run included AI or missing questions');

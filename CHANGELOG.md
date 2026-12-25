@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0 — Smart Study
+
+- Added advisory topic mastery, distinct question coverage, spaced review, adaptive practice and a device-local exam planner.
+- Added Smart Study navigation and a personalized dashboard recommendation.
+- Existing verified rankings and synced progress remain unchanged.
+
 ## 2.4.0 — Regression and security verification
 
 - Expanded automated leaderboard, account-isolation, request-boundary and assessment-rendering checks.
