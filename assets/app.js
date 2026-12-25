@@ -167,6 +167,7 @@
   let securityContext=null,securityBusy=false;
   const sessionSignalKey=STORAGE_KEY+':session-signal';
   function signalSessionChange(){try{localStorage.setItem(sessionSignalKey,String(Date.now())+'-'+Math.random());}catch{}}
+  let leaderboardView='study',verifiedRun=null,verifiedAnswers=[],verifiedOwner=null,verifiedResult=null,verifiedStatus=null;
   let leaderboardRows=null, leaderboardOffset=0, leaderboardError='', adminRows=null, adminOffset=0, adminError='', adminDetail=null, adminSearch='', adminBans=[];
   const accountStorage=id=>STORAGE_KEY+':account:'+id;
   let storageKey=STORAGE_KEY;
@@ -321,6 +322,7 @@
     const content=$('#security-dialog-content');if(content)content.innerHTML='';
   }
   function clearAccount(message=''){
+    verifiedRun=null;verifiedAnswers=[];verifiedOwner=null;verifiedResult=null;verifiedStatus=null;
     // Preserve account-scoped cached progress; never import it into a different identity.
     clearTimeout(cloudTimer);accountEpoch++;closeSecurity();offlineMode=false;checkingSession=false;sessionCheckError='';account=null;sessionData=null;cloudPending=false;importedPending=false;lastCloudFingerprint='';storageKey=STORAGE_KEY;state=blankState();cloudStatus='Local only';adminRows=null;adminDetail=null;adminBans=[];adminError='';updateAccountChrome();render();showAccount('welcome',message);
   }
@@ -396,16 +398,16 @@
   }
   function renderLeaderboard(){
     const rows=leaderboardRows||[];
-    return pageHead('COMMUNITY · COMPLETION ORDER','Leaderboards','First to finish the entire syllabus ranks first. Open to guests and registered learners. Rankings use the first server-recorded completion of all 41 lessons, not score or XP.')+
-      '<div class="notice" style="margin-bottom:16px">Progress is learner-reported and imported history is marked. Server receipt time determines the order; this is a study completion board, not a proctored competition. Names are shown only with permission.</div>'+
-      '<div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Syllabus completion race</h2><p class="section-sub">Complete 41 of 41 lessons to join the rankings.</p></div><button class="btn secondary small" data-action="leaderboard-refresh">Refresh</button></div>'+
-      (leaderboardError?'<div class="notice warning">'+escapeHTML(leaderboardError)+'</div>':leaderboardRows===null?'<p>Loading rankings…</p>':!rows.length?'<p class="muted">No finishers on this page yet. Be the first to complete the syllabus.</p>':
-      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Learner</th><th>Completed</th><th>Recorded at</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>#'+escapeHTML(r.rank)+'</strong></td><td>'+escapeHTML(r.name)+(r.imported?' <span class="pill">Imported history</span>':'')+'</td><td>41 / 41</td><td>'+escapeHTML(fmtDate(r.completed_at))+'</td></tr>').join('')+'</tbody></table></div>')+
+    return pageHead('COMMUNITY · COMPLETION ORDER','Leaderboards','Verified finishers rank first in completion order; in-progress learners are ranked by completed topics. Study progress stays visible separately.')+
+      '<div class="notice" style="margin-bottom:16px">Verified checks are scored on the server. Historical study progress is learner-reported, not competitive proof. Names are shown only with permission.</div>'+
+      '<div class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">'+(leaderboardView==='verified'?'Verified progress':'Historical &amp; study progress')+'</h2><p class="section-sub">Progress updates as learners complete topics.</p><button class="btn secondary small" data-action="leaderboard-switch">'+(leaderboardView==='verified'?'View study progress':'View verified progress')+'</button></div><button class="btn secondary small" data-action="leaderboard-refresh">Refresh</button></div>'+
+      (leaderboardError?'<div class="notice warning">'+escapeHTML(leaderboardError)+'</div>':leaderboardRows===null?'<p>Loading rankings…</p>':!rows.length?'<p class="muted">No progress recorded on this page yet.</p>':
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Learner</th><th>Completed</th><th>Recorded at</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>#'+escapeHTML(r.rank)+'</strong></td><td>'+escapeHTML(r.name)+(r.imported?' <span class="pill">Imported history</span>':'')+'</td><td>'+escapeHTML(r.completed_count??41)+' / 41</td><td>'+escapeHTML(r.completed_at?fmtDate(r.completed_at):'In progress')+'</td></tr>').join('')+'</tbody></table></div>')+
       '<div class="bank-pagination"><button class="btn secondary" data-action="leaderboard-prev" '+(leaderboardOffset===0?'disabled':'')+'>Previous</button><span>Page '+(leaderboardOffset/50+1)+'</span><button class="btn secondary" data-action="leaderboard-next" '+(rows.length<50?'disabled':'')+'>Next</button></div></div>'+
-      (account?'<div class="card card-pad" style="margin-top:15px"><h2 class="section-heading">Your leaderboard privacy</h2><p>Your display name is '+(account.publicName?'public when you finish.':'private; your entry will be anonymous.')+'</p><button class="btn secondary" data-action="leaderboard-privacy">'+(account.publicName?'Hide my name':'Show my display name')+'</button></div>':'');
+      (account?'<div class="card card-pad" style="margin-top:15px"><h2 class="section-heading">Your leaderboard privacy</h2><p>Your display name is '+(account.publicName?'public on the leaderboard.':'private; your entry will be anonymous.')+'</p><button class="btn secondary" data-action="leaderboard-privacy">'+(account.publicName?'Hide my name':'Show my display name')+'</button></div>':'');
   }
   let leaderboardRequest=0;
-  async function loadLeaderboard(offset=0){const request=++leaderboardRequest;leaderboardOffset=Math.max(0,offset);leaderboardError='';try{const r=await requestCloud('leaderboard',{offset:leaderboardOffset});if(request!==leaderboardRequest)return;leaderboardRows=r.rows;}catch(e){if(request!==leaderboardRequest)return;leaderboardError=e.message;}if(route().parts[0]==='leaderboards')render();}
+  async function loadLeaderboard(offset=0){const request=++leaderboardRequest;leaderboardOffset=Math.max(0,offset);leaderboardError='';try{const r=await requestCloud('leaderboard',{offset:leaderboardOffset,view:leaderboardView});if(request!==leaderboardRequest)return;leaderboardRows=r.rows;}catch(e){if(request!==leaderboardRequest)return;leaderboardError=e.message;}if(route().parts[0]==='leaderboards')render();}
   function renderAdmin(){
     if(!account?.admin)return pageHead('RESTRICTED','Administration','Administrator sign-in is required.')+emptyState('◇','Access restricted','Only authorized administrators may view student data.');
     const rows=adminRows||[];
@@ -440,6 +442,7 @@
     else if(p[0]==='admin'){active='/admin';crumb='Administration';content=renderAdmin();}
     else if(p[0]==='notes'){active='/notes';crumb='Notes Questions';content=renderNotes();}
     else if(p[0]==='bank'){active='/bank';crumb='Question Bank';content=renderQuestionBank();}
+    else if(p[0]==='verified'){active='/mock';crumb='Verified assessment';content=renderVerified();}
     else if(p[0]==='mock'){active='/mock';crumb='Final Mock Exam';content=renderMock();}
     else if(p[0]==='history'){active='/history';crumb='Battle History';content=renderHistory();}
     else if(p[0]==='mistakes'){active='/mistakes';crumb='Mistake Review';content=renderMistakes();}
@@ -488,7 +491,7 @@
     return `<div class="lesson-shell">${pageHead(`MODULE ${m.roman} · TOPIC ${t.number}`,t.title,`Learn the concept in short slides, then test yourself in a topic-specific battle. ${completed?'This lesson is already marked complete — replay freely.':''}`,`<button class="btn secondary" data-action="open-module" data-module="${m.id}">← Module overview</button>`)}
       <div class="lesson-topline"><span class="pill primary">${escapeHTML(m.title)}</span><div class="lesson-progress"><div class="lesson-progress-label"><span>Slide ${idx+1} of ${slides.length}</span><span>${pct}%</span></div>${progressBar(pct)}</div><span class="pill ${completed?'green':'amber'}">${completed?'Lesson completed':'In progress'}</span></div>
       <div class="lesson-grid"><article class="card slide-card"><div class="slide-overline">${s.kind==='revision'?'QUICK REVISION':s.kind==='battle'?'READY FOR THE BATTLE':'LEARNING SLIDE'} · ${String(idx+1).padStart(2,'0')}</div><h2 class="slide-title">${escapeHTML(s.title)}</h2><div class="slide-content">${s.html}</div>
-        <div class="lesson-controls"><button class="btn secondary" data-action="lesson-prev" data-topic="${t.id}" ${idx===0?'disabled':''}>← Previous</button><div class="right">${final?`<button class="btn secondary" data-action="mark-lesson" data-topic="${t.id}">${completed?'✓ Completed':'Mark lesson complete'}</button><button class="btn" data-action="topic-battle" data-topic="${t.id}">Start Topic Battle ⚔</button>`:`<button class="btn" data-action="lesson-next" data-topic="${t.id}">Next slide →</button>`}</div></div>
+        <div class="lesson-controls"><button class="btn secondary" data-action="lesson-prev" data-topic="${t.id}" ${idx===0?'disabled':''}>← Previous</button><div class="right">${final?`<button class="btn secondary" data-action="mark-lesson" data-topic="${t.id}">${completed?'✓ Completed':'Mark lesson complete'}</button><button class="btn" data-action="topic-battle" data-topic="${t.id}">Start Topic Battle ⚔</button><button class="btn secondary" data-action="verify-start" data-scope="${t.id}">Verify topic</button>`:`<button class="btn" data-action="lesson-next" data-topic="${t.id}">Next slide →</button>`}</div></div>
       </article><aside class="card slide-nav"><h4>LESSON CONTENTS</h4>${nav}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><div class="tiny muted" style="line-height:1.7">Source: Comprehensive Detailed Notes and Revision Short Notes. Content is organized from the uploaded course material.</div><button class="btn secondary small" style="width:100%;margin-top:10px" data-action="topic-battle" data-topic="${t.id}">Replay topic battle</button></div></aside></div></div>`;
   }
 
@@ -548,10 +551,22 @@
   function renderMock(){
     const last=[...state.attempts].reverse().find(a=>a.kind==='mock');const perModule=modules.map(m=>{const count=questions.filter(q=>q.moduleId===m.id).length;return `<div class="activity-item"><div class="activity-dot">${m.roman}</div><div style="flex:1"><strong>Module ${m.roman}</strong><small>${count} available questions</small></div><span class="pill">10 in mock</span></div>`;}).join('');
     return `${pageHead('FINAL ASSESSMENT','40-mark Mock Examination','A balanced, full-syllabus practice paper with 40 questions and one mark per question. No answers are revealed until submission.')}
-      <div class="grid grid-2"><div class="card card-pad"><div class="eyebrow">FINAL QUEST</div><h2 class="page-title" style="font-size:30px">40 questions.<br>40 marks.</h2><p class="page-description">Every new mock contains 40 distinct questions (10 per module). Unseen questions are prioritized until each module’s unused pool runs low. You can review the answer sheet before submitting.</p><div class="grid grid-3" style="margin-top:18px"><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Questions</div></div><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Total marks</div></div><div class="stat-card" style="padding:0"><div class="stat-value">10</div><div class="stat-label">Per module</div></div></div><div class="field" style="margin-top:17px;max-width:220px"><label>Optional time limit</label><select id="mock-timer"><option value="0">No timer</option><option value="30">30 minutes</option><option value="45" selected>45 minutes</option><option value="60">60 minutes</option></select></div><button class="btn" style="margin-top:12px" data-action="start-mock">Start 40-mark mock →</button></div><div class="card card-pad"><h2 class="section-heading">Paper blueprint</h2><p class="section-sub">Equal coverage across the four syllabus modules.</p><div class="activity-list" style="margin-top:17px">${perModule}</div></div></div>
+      <div class="grid grid-2"><div class="card card-pad"><div class="eyebrow">FINAL QUEST</div><h2 class="page-title" style="font-size:30px">40 questions.<br>40 marks.</h2><p class="page-description">Every new mock contains 40 distinct questions (10 per module). Unseen questions are prioritized until each module’s unused pool runs low. You can review the answer sheet before submitting.</p><div class="grid grid-3" style="margin-top:18px"><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Questions</div></div><div class="stat-card" style="padding:0"><div class="stat-value">40</div><div class="stat-label">Total marks</div></div><div class="stat-card" style="padding:0"><div class="stat-value">10</div><div class="stat-label">Per module</div></div></div><div class="field" style="margin-top:17px;max-width:220px"><label>Optional time limit</label><select id="mock-timer"><option value="0">No timer</option><option value="30">30 minutes</option><option value="45" selected>45 minutes</option><option value="60">60 minutes</option></select></div><button class="btn" style="margin-top:12px" data-action="start-mock">Start 40-mark practice mock →</button><button class="btn secondary" data-action="verify-start" data-scope="mock">Start verified 40-mark exam</button><button class="btn ghost" data-action="verify-status">View verified progress</button></div><div class="card card-pad"><h2 class="section-heading">Paper blueprint</h2><p class="section-sub">Equal coverage across the four syllabus modules.</p><div class="activity-list" style="margin-top:17px">${perModule}</div></div></div>
       <div class="notice" style="margin-top:16px">${last?`Your latest mock: <strong>${last.score}/40 (${last.percentage}%)</strong> on ${fmtDate(last.completedAt)}. Best scores are preserved when you replay.`:'No mock attempt yet. Your result will appear here after you submit your first paper.'} New mocks prioritize questions you have not previously seen in mock exams. Replays intentionally revisit a previous set; retired duplicates are replaced.</div>`;
   }
 
+  async function verifiedRequest(action,body={}){
+    if(!account){toast('Sign in or continue as guest first.','error');return null;}
+    const owner=account.id,epoch=accountEpoch;try{const r=await requestCloud(action,{accountId:owner,...body});if(epoch!==accountEpoch||account?.id!==owner)return null;return r;}catch(e){toast(e.message,'error');return null;}
+  }
+  document.addEventListener?.('change',e=>{const t=e.target;if(t?.matches('input[type=radio][name^=verified-]'))verifiedAnswers[Number(t.name.slice(9))]=Number(t.value);});
+  function renderVerified(){
+    if(!account||verifiedOwner!==account.id)return pageHead('VERIFIED','Verified assessment','Start a new assessment from a lesson or final mock.');
+    if(verifiedStatus)return pageHead('VERIFIED','Your verified progress',(verifiedStatus.topics||[]).length+' / 41 topics verified')+'<div class="card card-pad">'+(verifiedStatus.topics||[]).map(x=>'<p>'+escapeHTML(byTopic(x)?.title||x)+'</p>').join('')+'<h2>Verified exam results</h2>'+(verifiedStatus.mockResults||[]).map(x=>'<p>'+escapeHTML(x.score)+' / 40 · '+escapeHTML(fmtDate(x.submittedAt))+'</p>').join('')+'</div>';
+    if(verifiedResult)return pageHead('VERIFIED','Assessment submitted',verifiedResult.score+' / '+verifiedResult.total+' · Server-scored')+'<button class="btn" data-action="verify-status">View verified progress</button>';
+    if(!verifiedRun)return pageHead('VERIFIED','No active assessment','Start from a lesson or mock examination.');
+    return pageHead('VERIFIED ASSESSMENT',verifiedRun.scope==='mock'?'40-mark verified examination':'Verify your topic','Submit before '+escapeHTML(new Date(verifiedRun.expiresAt).toLocaleTimeString())+'. Answers are scored on the server.')+'<div class="grid bank-list">'+verifiedRun.questions.map((q,i)=>'<article class="card card-pad"><h3>'+ (i+1)+'. '+escapeHTML(q.prompt)+'</h3>'+q.options.map((o,j)=>'<label class="option"><input type="radio" name="verified-'+i+'" value="'+j+'" '+(verifiedAnswers[i]===j?'checked':'')+'> '+escapeHTML(o)+'</label>').join('')+'</article>').join('')+'</div><button class="btn" data-action="verify-submit">Submit assessment</button>';
+  }
   function renderHistory(){
     const attempts=[...state.attempts].reverse();
     return `${pageHead('YOUR RECORD','Battle History','Every submitted attempt is saved on this device. Replaying a battle creates a new attempt and never overwrites your best score.')}
@@ -651,6 +666,10 @@
     if(a==='security-close'&&!securityBusy)return closeSecurity();
     if(a==='account-offline'){if(account){$('#account-dialog').close();return;}offlineMode=true;storageKey=STORAGE_KEY;state=loadState();cloudStatus='Offline · local only';if($('#account-dialog').open)$('#account-dialog').close();updateAccountChrome();render();return;}
     if(a==='account-public-leaderboard'){$('#account-dialog').close();go('/leaderboards');loadLeaderboard(0);return;}
+    if(a==='leaderboard-switch'){leaderboardView=leaderboardView==='verified'?'study':'verified';leaderboardRows=null;render();return loadLeaderboard(0);}
+    if(a==='verify-start'){el.disabled=true;verifiedRequest('verified-start',{scope:el.dataset.scope}).then(r=>{el.disabled=false;if(!r)return;verifiedOwner=account.id;if(verifiedRun?.id!==r.id)verifiedAnswers=[];verifiedRun=r;verifiedResult=null;verifiedStatus=null;go('/verified');render();});return;}
+    if(a==='verify-submit'&&verifiedRun&&verifiedOwner===account?.id){el.disabled=true;const answers=verifiedRun.questions.map((_,i)=>{const input=document.querySelector('input[name="verified-'+i+'"]:checked');return input?Number(input.value):null;});verifiedRequest('verified-submit',{attemptId:verifiedRun.id,answers}).then(r=>{el.disabled=false;if(!r)return;verifiedRun=null;verifiedResult=r;render();});return;}
+    if(a==='verify-status'){verifiedRequest('verified-status').then(r=>{if(!r)return;verifiedOwner=account.id;verifiedStatus=r;verifiedRun=null;verifiedResult=null;go('/verified');render();});return;}
     if(a==='leaderboard-refresh')return loadLeaderboard(leaderboardOffset);
     if(a==='leaderboard-prev'||a==='leaderboard-next')return loadLeaderboard(leaderboardOffset+(a==='leaderboard-next'?50:-50));
     if(a==='leaderboard-privacy'&&account){const epoch=accountEpoch;requestCloud('privacy',{accountId:account.id,publicName:!account.publicName}).then(r=>{if(epoch!==accountEpoch)return;account=r.user;updateAccountChrome();loadLeaderboard(leaderboardOffset);}).catch(e=>toast(e.message,'error'));return;}
@@ -733,7 +752,8 @@
   window.addEventListener('storage',e=>{if(e.key===sessionSignalKey)refreshIdentity();});
   window.addEventListener('online',()=>{if(account){cloudPending=true;flushCloud();}});
   window.addEventListener('focus',()=>{if(account&&!$('#account-dialog').open&&!$('#security-dialog').open){cloudPending=true;flushCloud();}});
-  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards'&&leaderboardRows===null)loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
+  window.setInterval?.(()=>{if(route().parts[0]==='leaderboards'&&!document.hidden)loadLeaderboard(leaderboardOffset);},60000);
+  window.addEventListener('hashchange',()=>{render();if(route().parts[0]==='leaderboards')loadLeaderboard(0);if(route().parts[0]==='admin'&&adminRows===null&&account?.admin)loadAdmin(0);});
   $('#mobile-scrim').addEventListener('click',closeSidebar);
   // Restore an active battle and saved theme without losing answers.
   document.documentElement.dataset.theme=state.theme==='dark'?'dark':'light';
