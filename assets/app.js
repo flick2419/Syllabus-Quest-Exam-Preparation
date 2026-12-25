@@ -9,7 +9,7 @@
   const shuffle = arr => { const a=[...arr]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
   const fmtDate = value => new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
   const fmtDuration = sec => { sec=Math.max(0,Math.floor(sec||0)); const m=Math.floor(sec/60),s=sec%60; return m ? `${m}m ${s}s` : `${s}s`; };
-  const blankState = () => ({version:1,lessons:{},lessonPositions:{},attempts:[],best:{},activeBattle:null,xp:0,papers:[],paperQuestions:[],studyPlan:null,theme:'light'});
+  const blankState = () => ({version:1,lessons:{},lessonPositions:{},attempts:[],best:{},activeBattle:null,xp:0,papers:[],paperQuestions:[],studyPlan:null,labDocs:[],theme:'light'});
   function loadState(){
     try{ const raw=localStorage.getItem(STORAGE_KEY); if(!raw) return blankState(); const parsed=JSON.parse(raw); return {...blankState(),...parsed,lessons:parsed.lessons||{},lessonPositions:parsed.lessonPositions||{},attempts:parsed.attempts||[],best:parsed.best||{},papers:parsed.papers||[],paperQuestions:parsed.paperQuestions||[]}; }
     catch(e){ console.warn('Could not load saved progress',e); return blankState(); }
@@ -26,6 +26,7 @@
   const aliases=DATA.questionAliases||{};
   const selection=globalThis.SQ_SELECTION;
   const learning=globalThis.SQ_LEARNING;
+  const lab=globalThis.SQ_STUDY_LAB;
   const questionById=new Map([...questions,...(DATA.legacyQuestions||[])].map(q=>[q.id,q]));
   const activeById=new Map(questions.map(q=>[q.id,q]));
   const canonicalId=id=>selection.canonical(id,aliases);
@@ -123,6 +124,7 @@
       ...blankState(),
       theme:incoming.theme==='dark'?'dark':'light',
       lessons,lessonPositions,attempts,papers,paperQuestions,
+      studyPlan:learning?.preferences(incoming.studyPlan),labDocs:lab?.normalizeDocs(incoming.labDocs)||[],
       xp:safeNumber(incoming.xp,0,0,100000000),
       activeBattle:null
     };
@@ -167,6 +169,7 @@
   // Cloud identity and progress. Authentication cookies are HttpOnly; no credentials enter localStorage.
   let account=null, sessionData=null, accountBusy=false, offlineMode=false, cloudTimer=null, cloudPending=false, cloudInFlight=null, importedPending=false, accountEpoch=0, cloudStatus='Local only';
   let checkingSession=true, sessionCheckError='';
+  let labQuery='',labResults=[],labExercise=[],labRevealed=new Set();
   let courseData=null,courseRows=null,courseError='',courseBusy=false,courseRequest=0,courseAnswers=new Map();
   let securityContext=null,securityBusy=false;
   const sessionSignalKey=STORAGE_KEY+':session-signal';
@@ -200,7 +203,7 @@
     }
     r.attempts=[...attempts.values()].sort((a,b)=>a.completedAt.localeCompare(b.completedAt));r.best={};r.xp=10*Object.keys(r.lessons).length+r.attempts.reduce((n,a)=>n+5+a.score,0);
     // Paper tags and in-progress quiz answers remain private and device-local.
-    r.studyPlan=learning?.preferences(local?.studyPlan);r.papers=local?.papers||[];r.paperQuestions=local?.paperQuestions||[];r.activeBattle=local?.activeBattle||null;r.theme=local?.theme==='dark'?'dark':r.theme;
+    r.studyPlan=learning?.preferences(local?.studyPlan);r.labDocs=lab?.normalizeDocs(local?.labDocs)||[];r.papers=local?.papers||[];r.paperQuestions=local?.paperQuestions||[];r.activeBattle=local?.activeBattle||null;r.theme=local?.theme==='dark'?'dark':r.theme;
     return r;
   }
   function saveLocal(){if(!account&&!offlineMode)return;if(account)state.cloudGeneration=account.generation||0;try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{toast('Could not save: device storage may be full.','error');}}
@@ -438,6 +441,7 @@
       $('#app-content').innerHTML=pageHead('WELCOME','Choose your account','Sign in or enter a guest username to study.',btn('Choose account','account-open'));if(!$('#account-dialog').open)showAccount('welcome');return;
     }
     if(p[0]==='dashboard'||!p.length){active='/dashboard';crumb='Overview';content=renderDashboard();}
+    else if(p[0]==='lab'){active='/lab';crumb='Study Lab';content=renderLab();}
     else if(p[0]==='courses'){active='/courses';crumb='Course library';content=renderCourses(p[1]);}
     else if(p[0]==='study'){active='/study';crumb='Smart Study';content=renderStudy();}
     else if(p[0]==='campaign'){active='/campaign';crumb='Syllabus Quest';content=renderCampaign();}
@@ -480,7 +484,29 @@
 
 
 
-  function resetCourseView(){courseData=null;courseRows=null;courseError='';courseBusy=false;courseRequest++;courseAnswers=new Map();}
+
+  function renderLab(){
+    const docs=lab.normalizeDocs(state.labDocs),matches=lab.pyqMatches(docs,allTopics);
+    return pageHead('SOURCE-BASED REVISION','Study Lab','Import plain-text notes or past-paper text. Search extracts matching source passages, not generated answers. Your documents stay on this browser, separate from cloud study data.')+
+    `<section class="card card-pad lab-section"><h2 class="section-heading">Your sources</h2><p class="section-sub">Up to 6 files, 120,000 characters each. Supports TXT and Markdown. Copy text from PDFs or lecture slides if needed.</p><div class="form-grid smart-plan-fields"><div class="field"><label for="lab-kind">Document type</label><select id="lab-kind"><option value="notes">Lecture notes / syllabus</option><option value="pyq">Previous-year paper</option></select></div><div class="field"><label for="lab-file">Choose a text file</label><input type="file" id="lab-file" accept=".txt,.md,text/plain,text/markdown"></div><div class="field"><label for="lab-name">Or name pasted text</label><input id="lab-name" maxlength="120" placeholder="Module notes"></div><div class="field full"><label for="lab-paste">Paste source text</label><textarea id="lab-paste" rows="5" maxlength="120000"></textarea></div></div><button class="btn" data-action="lab-import">Add source</button>${docs.map(d=>`<div class="topic-row"><div class="topic-info"><strong>${escapeHTML(d.name)}</strong><small>${d.kind==='pyq'?'Past paper':'Notes'} · ${d.text.length} characters</small></div><button class="btn small secondary" data-action="lab-remove" data-doc="${escapeHTML(d.id)}">Remove</button></div>`).join('')}</section>
+    <section class="card card-pad lab-section"><h2 class="section-heading">Ask your sources</h2><p class="section-sub">Keyword-based relevance search with source references. It does not invent answers when evidence is missing.</p><div class="field smart-plan-fields"><label for="lab-query">Question or topic</label><input id="lab-query" value="${escapeHTML(labQuery)}" maxlength="160" placeholder="e.g. Research methodology"></div><button class="btn" data-action="lab-search">Find evidence</button> <button class="btn secondary" data-action="lab-exercise">Generate recall exercises</button>${labQuery&&!labResults.length?'<p class="muted">No matching source passage found. Try a more specific term or add a source.</p>':''}${labResults.map(r=>`<article class="lab-result"><strong>${escapeHTML(r.name)} · passage ${r.index}</strong><p class="custom-notes">${escapeHTML(r.text)}</p></article>`).join('')}</section>
+    <section class="card card-pad lab-section"><h2 class="section-heading">Recall practice</h2><p class="section-sub">Fill in the missing word from an actual source sentence. These are revision exercises, not predicted exam questions.</p>${labExercise.length?labExercise.map((q,i)=>`<article class="lab-result"><strong>${i+1}. ${escapeHTML(q.prompt)}</strong><p class="section-sub">${escapeHTML(q.source)} · passage ${q.index}</p><button class="btn small secondary" data-action="lab-reveal" data-index="${i}">${labRevealed.has(i)?'Hide':'Reveal'} answer</button>${labRevealed.has(i)?`<p><strong>${escapeHTML(q.answer)}</strong> · ${escapeHTML(q.excerpt)}</p>`:''}</article>`).join(''):'<p class="muted">Add notes and generate exercises to begin.</p>'}</section>
+    <section class="card card-pad lab-section"><h2 class="section-heading">Past-paper topic matches</h2><p class="section-sub">Counts distinct uploaded past-paper files with overlapping Engineering Reports topic keywords. Review the source papers before making study decisions; these are not verified question counts or predictions.</p>${matches.length?matches.map(m=>`<div class="topic-row"><div class="topic-info"><strong>${escapeHTML(m.title)}</strong><small>${escapeHTML(m.papers.join(', '))}</small></div><span class="pill">${m.count} paper(s)</span><button class="btn small secondary" data-action="open-topic" data-topic="${escapeHTML(m.id)}">Study</button></div>`).join(''):'<p class="muted">No matching past-paper text yet.</p>'}</section>`;
+  }
+  async function importLab(){
+    const epoch=accountEpoch,owner=storageKey,docs=lab.normalizeDocs(state.labDocs);
+    if(docs.length>=lab.MAX_DOCS){toast('Remove a source before adding another.','error');return;}
+    const file=$('#lab-file')?.files?.[0],kind=$('#lab-kind')?.value,name=file?.name||$('#lab-name')?.value||'Pasted notes';
+    let source=$('#lab-paste')?.value||'';
+    try{if(file){if(!/\.(txt|md)$/i.test(file.name)||file.size>lab.MAX_LENGTH*4)throw Error('Choose a bounded TXT or Markdown file.');source=await file.text();}
+    if(epoch!==accountEpoch||owner!==storageKey)return;
+    if(!source.trim()||source.length>lab.MAX_LENGTH||source.includes('\0'))throw Error('Source must contain 1–120,000 plain-text characters.');
+    const current=lab.normalizeDocs(state.labDocs);if(current.length>=lab.MAX_DOCS)throw Error('Source limit reached.');if(current.some(d=>d.text===source&&d.kind===kind))throw Error('This source is already added.');
+    state.labDocs=[...current,{id:'doc-'+Date.now()+'-'+Math.random().toString(36).slice(2,8),name:name.slice(0,120),kind:kind==='pyq'?'pyq':'notes',text:source}];labResults=[];labExercise=[];labQuery='';labRevealed.clear();saveLocal();render();}
+    catch(e){if(epoch===accountEpoch)toast(e.message,'error');}
+  }
+
+  function resetCourseView(){labQuery='';labResults=[];labExercise=[];labRevealed=new Set();courseData=null;courseRows=null;courseError='';courseBusy=false;courseRequest++;courseAnswers=new Map();}
   async function loadCourses(){
     if(!account||route().parts[0]!=='courses')return;
     const id=route().parts[1],epoch=accountEpoch,seq=++courseRequest;courseError='';
@@ -528,7 +554,7 @@
     const a=studyAnalysis(),p=learning.preferences(state.studyPlan),plan=learning.plan(a,p),top=a.ordered.filter(t=>!t.mastered).slice(0,5);
     const deadline=plan.valid?`${plan.available} study days before exam · ${plan.capacity>=plan.total?'Enough time for first-pass tasks':'Available time is below estimated first-pass workload'}`:'Choose a future exam date to generate a schedule.';
     return pageHead('PERSONALIZED REVISION','Smart Study','Recommendations use your actual revision answers and completed lessons. Readiness is a study indicator, not a predicted score or verified ranking.')+
-    `<div class="grid grid-3 smart-metrics"><div class="card stat-card"><div class="stat-label">Readiness estimate</div><div class="stat-value">${a.readiness}%</div><div class="stat-detail">Lesson completion + correct question coverage</div></div><div class="card stat-card"><div class="stat-label">Mastered topics</div><div class="stat-value">${a.mastered}/${a.rows.length}</div><div class="stat-detail">Completed, sufficient accuracy and coverage, no overdue reviews</div></div><div class="card stat-card"><div class="stat-label">Questions due</div><div class="stat-value">${a.due}</div><button class="btn small" data-action="smart-revision">Start personalized revision</button></div></div>
+    `<div class="grid grid-3 smart-metrics"><div class="card stat-card"><div class="stat-label">Readiness estimate</div><div class="stat-value">${a.readiness}%</div><div class="stat-detail">Lesson completion + correct question coverage</div></div><div class="card stat-card"><div class="stat-label">Mastered topics</div><div class="stat-value">${a.mastered}/${a.rows.length}</div><div class="stat-detail">Completed, sufficient accuracy and coverage, no overdue reviews</div></div><div class="card stat-card"><div class="stat-label">Questions due</div><div class="stat-value">${a.due}</div><button class="btn small" data-action="smart-revision">Start personalized revision</button> <button class="btn small secondary" data-action="adaptive-mock">Adaptive 40-mark mock</button></div></div>
     <section class="card card-pad"><div class="section-head-row"><div><h2 class="section-heading">Recommended next topics</h2><p class="section-sub">Incorrect and overdue answers first, then incomplete or under-practiced topics.</p></div></div>${top.length?top.map(t=>`<div class="topic-row"><div class="topic-info"><strong>${escapeHTML(t.title)}</strong><small>${escapeHTML(t.reason)} · ${t.attempted}/${t.total} distinct questions practiced</small></div><span class="pill">${t.mastery}%</span><button class="btn small secondary" data-action="open-topic" data-topic="${escapeHTML(t.id)}">Study</button></div>`).join(''):'<p>All topics up to date. Check back when reviews become due.</p>'}</section>
     <section class="card card-pad"><h2 class="section-heading">Exam planner</h2><p class="section-sub">Your exam settings stay on this device. A topic block is an estimated 25 minutes; adjust your pace as needed.</p><div class="form-grid smart-plan-fields"><div class="field"><label for="smart-date">Exam date</label><input id="smart-date" type="date" min="${learning.dayKey()}" value="${escapeHTML(p.examDate)}"></div><div class="field"><label for="smart-minutes">Daily study minutes (25–240)</label><input id="smart-minutes" type="number" min="25" max="240" value="${p.minutes}"></div><div class="field"><label for="smart-target">Target marks (out of 40)</label><input id="smart-target" type="number" min="1" max="40" value="${p.target}"></div></div><button class="btn" data-action="smart-plan">Save and generate plan</button><p class="section-sub">${escapeHTML(deadline)}${plan.valid?' · Target '+p.target+'/40':''}</p>${plan.days.map(d=>`<div class="smart-day"><strong>${escapeHTML(d.date)} · ${d.minutes} min</strong>${d.items.map(t=>`<div class="topic-row"><div class="topic-info"><strong>${escapeHTML(t.title)}</strong><small>${escapeHTML(t.reason)}</small></div><button class="btn small secondary" data-action="open-topic" data-topic="${escapeHTML(t.id)}">Study</button></div>`).join('')}</div>`).join('')}${plan.remaining?`<p class="notice">${plan.remaining} topics remain beyond the displayed schedule. Recalculate after studying or increase time if practical.</p>`:''}</section>
     <section class="card card-pad"><h2 class="section-heading">Topic mastery</h2><p class="section-sub">Mastery uses distinct current-bank answers, not repeated XP. Correct answers are recalculated from selected choices.</p>${a.rows.map(t=>`<div class="smart-topic"><div><strong>${escapeHTML(t.title)}</strong><small>${t.attempted}/${t.total} questions · ${t.accuracy===null?'Not tested':t.accuracy+'% accuracy'} · ${t.due} due</small></div><div>${progressBar(t.mastery,t.mastered)}<small>${t.mastery}% mastery</small></div></div>`).join('')}</section>`;
@@ -721,10 +747,15 @@
     const routeEl=e.target.closest('[data-route]');if(routeEl){go(routeEl.dataset.route);if(routeEl.dataset.route==='/leaderboards')loadLeaderboard(0);if(routeEl.dataset.route==='/admin')loadAdmin(0);return;}
     const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;
 
+    if(a==='lab-import')return importLab();
+    if(a==='lab-remove'){state.labDocs=lab.normalizeDocs(state.labDocs).filter(d=>d.id!==el.dataset.doc);labResults=[];labExercise=[];labQuery='';labRevealed.clear();saveLocal();render();return;}
+    if(a==='lab-search'||a==='lab-exercise'){labQuery=$('#lab-query')?.value.trim().slice(0,160)||'';labResults=lab.retrieve(state.labDocs,labQuery);if(a==='lab-exercise'){labExercise=lab.exercise(state.labDocs,labQuery);labRevealed.clear();}render();return;}
+    if(a==='lab-reveal'){const i=Number(el.dataset.index);if(Number.isInteger(i)&&i>=0&&i<labExercise.length){if(labRevealed.has(i))labRevealed.delete(i);else labRevealed.add(i);render();}return;}
     if(a==='course-template'&&account?.admin){const field=$('#course-json');if(!field.value||confirm('Replace your current draft with the example?'))field.value=field.placeholder;return;}
     if(a==='course-mark'&&account&&courseData&&!courseBusy){const epoch=accountEpoch,id=courseData.id,openTopics=$$('.custom-topic').map(n=>n.open);courseBusy=true;el.disabled=true;requestCloud('course-mark',{accountId:account.id,courseId:id,topicId:el.dataset.topic}).then(r=>{if(epoch!==accountEpoch||route().parts[1]!==id)return;courseData=r.course;render();$$('.custom-topic').forEach((n,i)=>n.open=!!openTopics[i]);}).catch(e=>{if(epoch===accountEpoch)toast(e.message,'error');}).finally(()=>{if(epoch===accountEpoch)courseBusy=false;el.disabled=false;});return;}
     if(a==='course-answer'&&courseData){const t=courseData.content.modules.flatMap(m=>m.topics).find(t=>t.id===el.dataset.topic),q=t?.questions.find(q=>q.id===el.dataset.question),i=Number(el.dataset.index);if(!q||!Number.isInteger(i)||i<0||i>=q.options.length)return;courseAnswers.set(courseData.id+':'+t.id+':'+q.id,i);const card=el.closest('.custom-question');card.querySelectorAll('.custom-options button').forEach(b=>b.classList.toggle('selected',b===el));card.querySelector('.custom-feedback').textContent=(i===q.correct?'Correct. ':'Incorrect. ')+q.explanation;return;}
     if(a==='daily-challenge'){return beginBattle('daily',{questionIds:studyAnalysis().revision.slice(0,10),label:'Daily challenge · '+learning.dayKey()});}
+    if(a==='adaptive-mock'){const ids=learning.adaptiveMock(DATA,state);return beginBattle('mock',{questionIds:ids,label:'Adaptive 40-mark practice mock',timeLimitSeconds:45*60});}
     if(a==='smart-revision'){const ids=studyAnalysis().revision.slice(0,15);return beginBattle('practice',{questionIds:ids,label:'Personalized revision'});}
     if(a==='smart-plan'){const date=$('#smart-date')?.value,minutes=Number($('#smart-minutes')?.value),target=Number($('#smart-target')?.value);const p=learning.preferences({examDate:date,minutes,target});if(!p.examDate||p.examDate<=learning.dayKey()||p.minutes!==minutes||p.target!==target){toast('Choose a future date, 25–240 minutes and 1–40 target marks.','error');return;}state.studyPlan=p;saveLocal();render();return;}
     if(a==='account-retry'&&!checkingSession)return initAccount();
@@ -804,13 +835,14 @@
       const file=e.target.files?.[0];if(!file)return;
       if(!file.name.toLowerCase().endsWith('.json')){toast('Choose a Syllabus Quest JSON backup.','error');e.target.value='';return;}
       if(file.size>5*1024*1024){toast('Backup files must be smaller than 5 MB.','error');e.target.value='';return;}
-      const reader=new FileReader();
+      const importEpoch=accountEpoch,importOwner=storageKey,reader=new FileReader();
       reader.onload=()=>{
+        if(importEpoch!==accountEpoch||importOwner!==storageKey){e.target.value='';return;}
         try{
           const incoming=JSON.parse(String(reader.result||''));
           if(!isRecord(incoming)||incoming.version!==1||!Array.isArray(incoming.attempts))throw new Error('This does not look like a Syllabus Quest backup.');
           if(!confirm('Import this backup and replace the current local progress?'))return;
-          state=normalizeImportedState(incoming);
+          state=normalizeImportedState(incoming);labQuery='';labResults=[];labExercise=[];labRevealed.clear();
           state.attempts.forEach(setBest);
           save();toast('Backup imported and validated.','success');render();
         }catch(err){toast(err.message||'Could not import backup.','error');}

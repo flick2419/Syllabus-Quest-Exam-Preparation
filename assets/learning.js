@@ -60,6 +60,10 @@
     }
     return {valid:true,days,available,remaining:tasks.length-i,total:tasks.length,capacity:available*perDay,target:p.target,minutes:p.minutes};
   }
+  function adaptiveMock(catalog,state,now=Date.now()){
+    const ordered=analyze(catalog,state,now).revision,byId=new Map(catalog.questions.map(q=>[q.id,q]));
+    return catalog.modules.flatMap(m=>ordered.filter(id=>byId.get(id)?.moduleId===m.id).slice(0,10));
+  }
   function activity(state,now=Date.now()){
     const today=dayKey(now),todayTime=dateValue(today),days=new Map(),seen=new Set();
     const bucket=time=>{const timeNum=Date.parse(time);if(!Number.isFinite(timeNum)||timeNum>now)return null;const key=dayKey(timeNum);if(!days.has(key))days.set(key,{lessons:0,attempts:0,answered:0,correct:0});return days.get(key);};
@@ -73,5 +77,5 @@
     const level=Math.floor(xp/100)+1,rank=level>=20?'Grandmaster':level>=12?'Expert':level>=6?'Scholar':level>=3?'Explorer':'Beginner';
     return {streak,longest,heatmap,week,xp,level,rank,nextXP:level*100,challengeDone:(state?.attempts||[]).some(a=>a?.kind==='daily'&&Array.isArray(a.answers)&&a.answers.length===10&&Number.isFinite(Date.parse(a.completedAt))&&dayKey(Date.parse(a.completedAt))===today)};
   }
-  globalThis.SQ_LEARNING=Object.freeze({analyze,plan,preferences,dayKey,activity});
+  globalThis.SQ_LEARNING=Object.freeze({analyze,plan,preferences,dayKey,activity,adaptiveMock});
 })();
